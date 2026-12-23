@@ -1,0 +1,198 @@
+:root {
+  color-scheme: light;
+  /* 品牌配色 token，与 src/theme.ts 的 THEME_COLORS 一一对应（blue 为默认，
+     运行时 useAppStore 会按所选主题色覆写 --eb-primary* 与两个渐变） */
+  --eb-primary: #2563eb;
+  --eb-primary-hover: #225bd8;
+  --eb-primary-pressed: #1e51c1;
+  --eb-primary-deep: #1e3a8a;
+  --eb-primary-soft: #e8f0ff;
+  --eb-primary-soft-text: #1e3a8a;
+  --eb-primary-contrast: #ffffff;
+  --eb-primary-ring: rgba(37, 99, 235, 0.2);
+  --eb-brand-gradient: linear-gradient(135deg, #1e3a8a, #2563eb);
+  --eb-hero-gradient: linear-gradient(135deg, #1e3a8a, #2563eb 55%, #2563eb);
+  --eb-bg: #f5f7fa;
+  --eb-surface: #ffffff;
+  --eb-surface-soft: #f8fafc;
+  --eb-border: #e2e8f0;
+  --eb-border-soft: #f1f5f9;
+  --eb-text: #1f2937;
+  --eb-text-secondary: #64748b;
+  --eb-text-tertiary: #7b8a9e;
+  --eb-text-strong: #334155;
+  --eb-nav-text: #475569;
+  --eb-header-bg: rgb(255 255 255 / 88%);
+  --eb-nav-hover: rgb(15 23 42 / 5%);
+  --eb-error: #dc2626;
+  --eb-warning: #f0a020;
+  --eb-success: #18a058;
+  --eb-shadow: rgb(15 23 42 / 10%);
+  /* 书架（账本列表）搁板配色 */
+  --eb-shelf-top: #eee2d0;
+  --eb-shelf-body: #d8bd9a;
+  --eb-shelf-edge: #b8976f;
+  --eb-shelf-shadow: rgb(90 64 34 / 22%);
+
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    'Noto Sans SC',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--eb-text);
+  background: var(--eb-bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 暗色模式：data-theme 由 useAppStore 按「跟随系统 / 手动」写入 <html> */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --eb-primary: #89abf4;
+  --eb-primary-hover: #a3bdf7;
+  --eb-primary-pressed: #7ca1f3;
+  --eb-primary-deep: #4c7fef;
+  --eb-primary-soft: #31405c;
+  --eb-primary-soft-text: #b5caf8;
+  --eb-primary-contrast: #0b1220;
+  --eb-primary-ring: rgba(137, 171, 244, 0.3);
+  --eb-brand-gradient: linear-gradient(135deg, #1e3a8a, #2563eb);
+  --eb-hero-gradient: linear-gradient(135deg, #1e3a8a, #89abf4 55%, #2563eb);
+  --eb-bg: #0f172a;
+  --eb-surface: #1e293b;
+  --eb-surface-soft: #27354a;
+  --eb-border: #334155;
+  --eb-border-soft: #2b394e;
+  --eb-text: #e2e8f0;
+  --eb-text-secondary: #94a3b8;
+  --eb-text-tertiary: #8ba0b8;
+  --eb-text-strong: #f1f5f9;
+  --eb-nav-text: #cbd5e1;
+  --eb-header-bg: rgb(30 41 59 / 85%);
+  --eb-nav-hover: rgb(255 255 255 / 6%);
+  --eb-error: #f87171;
+  --eb-warning: #f2c97d;
+  --eb-success: #63e2b7;
+  --eb-shadow: rgb(0 0 0 / 38%);
+  --eb-shelf-top: #63513f;
+  --eb-shelf-body: #4d3d2f;
+  --eb-shelf-edge: #382c22;
+  --eb-shelf-shadow: rgb(0 0 0 / 42%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  min-width: 320px;
+}
+
+/* 侧栏底部用户面板：菜单 teleport 到 body，scoped 样式不生效，这里写全局 */
+/* 子菜单选项：行尾放勾标（不用前缀槽，避免有图标 / 色块的行文字对不齐）；
+   勾标用中性文字色而非主题色，深浅底上都清晰 */
+.appearance-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appearance-option-check {
+  flex-shrink: 0;
+  color: var(--eb-text);
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* 与侧栏内容区同宽（248 - 12*2）：左缘贴着侧栏内边距起，面板与侧栏齐平 */
+.user-menu {
+  width: 224px;
+}
+
+/* 首行是账号卡片：下拉项默认固定高度 32px，两行内容会溢出压到下一行，
+   这里恢复自适应高度；同时隐藏首行的图标前缀 / 箭头后缀空槽（naive 因同级行有图标
+   把首行也撑出 36px 前缀），卡片贴边、自己给统一内边距，与图标列对齐，避免双重内边距 */
+.user-menu > .n-dropdown-option:first-child .n-dropdown-option-body {
+  height: auto;
+  line-height: 1.4;
+}
+
+.user-menu > .n-dropdown-option:first-child .n-dropdown-option-body__prefix,
+.user-menu > .n-dropdown-option:first-child .n-dropdown-option-body__suffix {
+  display: none;
+}
+
+.user-dropdown-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 12px;
+}
+
+.user-dropdown-avatar {
+  flex-shrink: 0;
+}
+
+.user-dropdown-meta {
+  min-width: 0;
+}
+
+.user-dropdown-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-dropdown-role {
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.appearance-color-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.appearance-color-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+}
+
+/* 表单错误提示统一单行显示：不换行、只展示第一条错误 */
+.n-form-item-feedback__line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.n-form-item-feedback__line + .n-form-item-feedback__line {
+  display: none;
+}
+
+/* ---------- 统一的按钮与弹窗底部布局 ---------- */
+
+/* 列表行内操作按钮组：统一靠右、quaternary tiny 文本按钮（编辑在前、危险操作在后） */
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}

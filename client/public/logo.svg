@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- EikaBill 品牌标志：圆角方块（135° 品牌渐变）+ 几何 E 字标
+       三条圆头横杠（中横缩短）= 账目行意象；描边 7.5/64，16px 下依然清晰 -->
+  <defs>
+    <linearGradient id="ebGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4ed8"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#ebGrad)"/>
+  <path
+    d="M22.5 20.5h19M22.5 32h15M22.5 43.5h19M22.5 20.5v23"
+    fill="none"
+    stroke="#fff"
+    stroke-width="7.5"
+    stroke-linecap="round"
+  />
+</svg>
