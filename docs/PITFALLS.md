@@ -41,7 +41,7 @@
 ## 测试与本机环境
 
 - **测试隔离**：后端测试用临时 `DATA_DIR`（不要碰 `data/`）；回归脚本用独立副本库与独立端口。
-- **本地开发路径**：先 `cd web && npm run build`，再 `cargo run --release`（后端 3000，默认 `BASE_PATH=/ebill`）+ `cd web && npm run dev`（前端 http://localhost:5173/ebill/，Vite 把 `/ebill/api` 代理到 3000）；首次创建账号自动成为管理员。需要根路径联调时后端用 `BASE_PATH=/ cargo run --release`。
+- **本地开发路径**：先 `cd web && npm run build`，再 `cargo run --release`（后端 8101，默认 `BASE_PATH=/ebill`）+ `cd web && npm run dev`（前端 http://localhost:5173/ebill/，Vite 把 `/ebill/api` 代理到 8101）；首次创建账号自动成为管理员。需要根路径联调时后端用 `BASE_PATH=/ cargo run --release`。
 - **数据目录默认值**：`DATA_DIR` 未设置时默认仓库根下 `data/`（已从 `server/data` 调整）；旧的本地数据需显式 `DATA_DIR=...` 或手动移动目录。
 - **Node 版本**：本机 Node 在 `~/.local/bin`（非 brew 安装），如命令找不到先确认 `PATH`。
 - **No Docker 本机**：本机 macOS 无 Docker 时无法本地验证 `docker build`；只改文档/代码时不要声称镜像已验证，部署验证需在有 Docker 的宿主机进行并回写 `PROGRESS.md`。

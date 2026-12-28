@@ -190,7 +190,7 @@ async function handleSubmit() {
       label-placement="top"
       @keydown.enter="handleEnter"
     >
-      <div class="form-grid">
+      <n-el class="form-grid">
         <n-form-item :label="t('settlements.from')" path="fromMemberId">
           <n-select
             v-model:value="form.fromMemberId"
@@ -208,9 +208,9 @@ async function handleSubmit() {
             :placeholder="t('settlements.toPh')"
           />
         </n-form-item>
-      </div>
+      </n-el>
 
-      <div class="form-grid">
+      <n-el class="form-grid">
         <n-form-item :label="t('settlements.amount')" path="amount">
           <n-input-number
             v-model:value="form.amount"
@@ -234,7 +234,7 @@ async function handleSubmit() {
             :placeholder="t('settlements.reqDate')"
           />
         </n-form-item>
-      </div>
+      </n-el>
 
       <n-form-item :label="t('settlements.note')" path="note">
         <n-input

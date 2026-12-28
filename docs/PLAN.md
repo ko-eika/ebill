@@ -77,7 +77,7 @@
 
 ## 5. 接口与契约
 
-完整 REST 列表与字段见 [README.md](../README.md) 的接口章节；要点：
+完整 REST 列表与字段见 [API.md](./API.md)；要点：
 
 - 统一错误信封：`{"error":{"code":"UPPER_SNAKE","message":"中文可展示文案","details":[{"path","message"}]}}`；`message` 面向用户，前端不按 `code` 硬编码文案。
 - 认证：`/api/auth/{status,setup,login,logout,me,change-password}`；其余 `/api/*` 需登录；用户管理需管理员；账本访问按成员权限（非成员返回 404 `LEDGER_NOT_FOUND`）。
@@ -85,7 +85,7 @@
 - `.ebill`：`GET /api/ledgers/{id}/export`、`POST /api/ledgers/import/plan`、`POST /api/ledgers/import`（raw body，100 MB 上限，`X-Ebill-Decisions` 提交逐条决策）。
 - 附件：`POST /api/uploads`（base64 JSON，≤10 MB）、`GET /api/uploads/{id}`、账本附件库接口。
 - 健康检查：`GET /api/health`。
-- 已知缺口（待 P0 整改）：无 CSRF、`CorsLayer::permissive()`、`GET /api/uploads/{id}` 仅校验登录、登录无限速。见 [PROGRESS.md](./PROGRESS.md) 与标准化计划。
+- 安全基线（v0.5.0 已实现）：会话绑定 CSRF（非安全方法校验 `X-CSRF-Token`）、移除 permissive CORS、`GET /api/uploads/{id}` 按管理员/上传者/可读账本成员授权（否则 404）、登录失败限速（429 + `Retry-After`）、安全响应头与 tracing 请求日志。见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 6. 安全与隐私基线
 
@@ -93,7 +93,7 @@
 - 服务端强制权限：系统管理员全权；账本所有者/管理/读写/只读；前端隐藏按钮不是安全边界。
 - 管理约束：不能停用/降级/删除自己；始终至少保留一名启用的管理员；停用/重置密码后其会话立即失效。
 - 密钥与数据：不提交 `.env`、`data/`、`*.db`、上传文件；`.ebill` 导入校验路径穿越与引用完整性；附件按内容 sha256 去重。
-- 目标基线（整改后）：CSRF、登录限速、安全响应头、tracing 请求日志、argon2id 渐进升级（见标准化计划）；可配置 `BASE_PATH` 已实现（2026-12-28，提交 `ec8ca2e`）。
+- 已实现（v0.5.0）：CSRF、登录限速、安全响应头、tracing 请求日志；可配置 `BASE_PATH` 已实现（2026-12-28，提交 `ec8ca2e`）；待办：argon2id 渐进升级、编号增量迁移器。
 
 ## 7. 里程碑与路线图
 
@@ -105,17 +105,16 @@
 | `v0.2.0` | 数据与交换格式 | 全量迁移雪花主键；`.ebill` 导出导入、差异预览与逐条决策 |
 | `v0.3.0` | 后端 Rust 化与交付 | Rust 单二进制内嵌前端；`/ebill` 子路径；Docker 多阶段镜像（非 root）；106 项 API 对照回归；GitHub Actions CI；MIT 协议 |
 | `v0.4.0` | 规范化与交付一致 | 统一仓库布局（根 crate + `web/`、`migrations/`、`tests/`）；统一发布方式（本机交叉编译 `x86_64-unknown-linux-musl` 静态二进制 + `image/Dockerfile` 轻量镜像，部署目录不放源码）；可配置 `BASE_PATH` 子路径部署（默认 `/ebill`，`/` 为根路径）；文档自包含 |
+| `v0.5.0` | 安全基线与工程门禁 | 会话级 CSRF、登录限速、附件授权、安全响应头、移除 permissive CORS、tracing 请求日志；clippy `-D warnings` / fmt 纳入 CI；前端 CSRF 注入、原生标签迁移、类型集中到 `api/types.ts` |
 
-> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0，下一个里程碑 `v0.5.0` 为 MINOR。
+> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
 
-### 下一里程碑（`v0.5.0` 建议主题：安全基线与工程门禁）
+### v0.5.0 交付说明（安全基线与工程门禁，2026-12-29 已发布）
 
-按优先级落地 [标准化计划](../../../plans/05-normalization-plan.md) 与 [ebill 整改规划](../../../plans/03-ebill-plan.md) 中的 P0/P1：
-
-1. **安全基线（P0）**：会话级 CSRF + 前端拦截器；移除 permissive CORS；修复 `GET /api/uploads/{id}` 越权；补集成测试。
-2. **工程与可观测性（P1）**：安全响应头、登录限速、tracing + 请求日志、CI 加 clippy/fmt、Rust 集成测试按领域拆分。
-3. **前端对齐（P1/P2）**：原生标签渐进迁移为 `n-el`/Naive 组件；大弹窗顺手拆分；类型集中到 `api/types.ts`。
-4. **数据迁移器**：编号增量迁移器（EB-14），新增表按规范递增 `user_version` 并补迁移。
+1. **安全基线（P0）✅**：会话级 CSRF + 前端拦截器 + 测试；移除 permissive CORS；`GET /api/uploads/{id}` 授权校验；登录失败限速（429 + `Retry-After`）；安全响应头；tracing 请求日志。
+2. **工程门禁（P1）✅**：CI 增加 clippy `-D warnings` 与 fmt 检查；集成测试覆盖 CSRF、附件越权、限速、安全头与子路径挂载。
+3. **前端对齐（P1/P2）✅ 部分**：原生标签迁移为 `n-el` / `n-button`、实体类型集中到 `api/types.ts`；大弹窗按需顺手拆分。
+4. **待办**：编号增量迁移器（EB-14）、密码 argon2id 渐进升级、`api-parity` 重跑。
 
 > 已并入 `v0.4.0`：统一仓库布局迁移、统一发布方式（交叉编译 + 轻量镜像）、可配置 `BASE_PATH`（运行时 `<base href>` 注入）。
 

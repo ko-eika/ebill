@@ -19,7 +19,7 @@ Cargo.toml  Cargo.lock  build.rs  src/  migrations/  tests/   # Rust 后端（�
 web/                                                         # 前端（Vue 3 + Vite + Naive UI）
 web/src/{api,stores,router,layouts,views,components,i18n,utils,mock,...}
 web/scripts/api-parity.mjs                                   # 106 项 API 对照回归脚本
-docs/{PLAN,PROGRESS,DEPLOY,STANDARDS,PITFALLS}.md  docs/ID_SPEC.md  docs/EBILLE_FORMAT.md  docs/archive/
+docs/{PLAN,PROGRESS,DEPLOY,STANDARDS,PITFALLS,DESIGN,API}.md  docs/ID_SPEC.md  docs/EBILLE_FORMAT.md  docs/archive/
 README.md  AGENTS.md  CONTRIBUTING.md
 Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.toml  .github/workflows/ci.yml
 ```
@@ -43,7 +43,7 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 
 ### 2.2 错误与响应
 - 【必须】错误信封 `{"error":{"code":"UPPER_SNAKE","message":"中文可展示文案","details":[{"path","message"}]}}`；`details` 可省略；5xx 只回通用文案，错误链写日志。
-- 【必须】状态码：400 参数/校验、401 未登录、403 无权限、404 不存在或无权查看（避免泄露存在性，账本返回 `LEDGER_NOT_FOUND`）、409 冲突（如重复绑定）、429 限速（待补）、500 未预期。
+- 【必须】状态码：400 参数/校验、401 未登录、403 无权限、404 不存在或无权查看（避免泄露存在性，账本返回 `LEDGER_NOT_FOUND`）、409 冲突（如重复绑定）、429 限速（已实现，带 `Retry-After`）、500 未预期。
 - 【必须】成功响应直接返回资源/包裹（存量 `{ledger}` / `{ledgers}` / `{attachment}` / `{ok:true}` 保持兼容，不强制改裸对象）；列表接口必须分页或有界。
 - 【必须】`GET` 无副作用；写操作先完成全部校验再落库，多表写入用事务，外部/文件失败时回滚。
 
@@ -64,7 +64,8 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 - 密码：存量 scrypt（`scrypt$salt$hash`，与 Node 兼容夹具）保留校验；【待整改】新密码/改密/重置改用 argon2id，旧 scrypt 登录成功后机会式升级。
 - 会话：随机 32 字节 token 放 `HttpOnly; SameSite=Lax` Cookie；DB 存 `sha256(token)` + 过期时间 + user_id；登出/停用/改密/重置密码删除旧会话；`COOKIE_SECURE=true` 时加 `Secure`。
 - 授权：系统角色（`admin`/`user`）+ 账本成员权限（`owner`/`admin`/`write`/`read`），服务端强制；非成员访问返回 404 不泄露存在性；最后一名启用管理员不可禁用/降级/删除；用户不能停用/降级/删除自己。
-- 【待整改】CSRF：所有非 `GET/HEAD/OPTIONS` 的 `/api/*` 请求校验 `X-CSRF-Token`（登录/setup 豁免但受限速保护），前端 axios 拦截器自动带；当前仅靠 SameSite=Lax。登录失败限速 + `Retry-After` 同样待补。
+- 【必须】CSRF：所有非 `GET/HEAD/OPTIONS` 的 `/api/*` 请求校验 `X-CSRF-Token`（值与会话 token 绑定，常量时间比较，失败 403 `CSRF_INVALID`；登录/setup 豁免但受限速保护）；登录/初始化/me/改密响应返回 `csrfToken`，前端 axios 拦截器自动带。已实现（v0.5.0，`src/auth.rs`、`web/src/api/http.ts`）。
+- 【必须】登录失败限速：按用户名 + 客户端 IP 滑动窗口（15 分钟 5 次），超限 429 + `Retry-After`（已实现，`LoginLimiter`）。
 
 ### 2.6 配置与密钥
 - 启动参数只读环境变量：`PORT`、`DATA_DIR`、`COOKIE_SECURE`、`SNOWFLAKE_WORKER_ID`；集中读取校验，`Debug` 脱敏，缺必填/非法启动失败。
@@ -72,14 +73,14 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 - 【必须】密钥、私钥、`.env` 内容绝不写入仓库、日志、测试、文档、对话；测试只用假值；`.env` 权限 0600 且不入库。
 
 ### 2.7 日志与可观测性
-- 【待整改】引入 `tracing` + `tracing-subscriber`（env-filter，默认 info）与请求日志中间件（`method, path（不含敏感查询串）, status, ms`）；禁止用 `println!/eprintln!` 作为运行日志（启动前致命错误除外）；不记录请求体、Cookie、token。
+- 【必须】`tracing` + `tracing-subscriber`（env-filter，默认 info）与请求日志中间件（`method, path, status, elapsed_ms`）；禁止用 `println!/eprintln!` 作为运行日志；不记录请求体、Cookie、token。已实现（v0.5.0）。
 - 健康检查 `GET /api/health` 仅返回最小信息。
 
 ### 2.8 测试
 - 分层：模块内 `#[cfg(test)]` 单测（雪花、分摊、密码、凭据解析、DB 初始化）；`tests/` 集成/冒烟测试；`web/scripts/api-parity.mjs` 接口对照回归。
-- 【必须】每个新端点至少覆盖：成功、参数校验失败（400）、未登录（401）、无权限（403/404）、关键冲突；写接口（整改后）覆盖 CSRF 缺失 403；涉及密钥/权限的响应断言不回显敏感值。
+- 【必须】每个新端点至少覆盖：成功、参数校验失败（400）、未登录（401）、无权限（403/404）、关键冲突；写接口覆盖 CSRF 缺失 403；涉及密钥/权限的响应断言不回显敏感值。
 - 【必须】测试隔离：独立 `tempfile::tempdir()` 作 `DATA_DIR`；不访问真实外网/云；回归脚本只指向隔离数据副本。
-- 门禁命令：`cd web && npm run typecheck`、`cd web && npm run build`、`cargo test --release --locked --all-targets`；Rust 侧补齐 `cargo clippy --all-targets -- -D warnings` 与 `cargo fmt --all -- --check`（待整改纳入 CI）。
+- 门禁命令：`cd web && npm run typecheck`、`cd web && npm run build`、`cargo test --release --locked --all-targets`、`cargo clippy --release --all-targets -- -D warnings`、`cargo fmt --all -- --check`（均已纳入 CI）。
 
 ## 3. 前端规范（Vue 3 + Vite + TypeScript + Naive UI）
 
@@ -97,9 +98,9 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 
 ### 3.3 数据层与状态
 - 【必须】接口调用只在 `api/*.ts`；HTTP 实例统一封装在 `api/http.ts`；组件不直接 `axios/fetch`、不拼 URL。
-- 【必须】接口契约类型集中到 `api/types.ts`（待整改：目前部分类型在 `mock/ledgers.ts`）；不使用 `any`；外部数据展示前做类型收窄。
+- 【必须】接口契约类型集中到 `api/types.ts`（v0.5.0 已完成，`mock/ledgers.ts` 仅再导出）；不使用 `any`；外部数据展示前做类型收窄。
 - 【必须】Pinia 用 setup store；状态只放跨页共享数据（auth、app 外观、ledgers 缓存等）；不把 token/敏感数据写入 localStorage，key 带 `eb-` 前缀。
-- 【必须】HTTP 拦截器契约：`basePath` 来自 `<base href>`；非 GET/HEAD 自动带 `X-CSRF-Token`（整改后启用）；401 清登录态并跳登录（登录接口自身除外）；统一 `errorMessage()` 优先展示后端 `error.message`。
+- 【必须】HTTP 拦截器契约：`basePath` 来自 `<base href>`；非 GET/HEAD 自动带 `X-CSRF-Token`（已启用）；401 清登录态并跳登录（登录接口自身除外）；统一 `errorMessage()` 优先展示后端 `error.message`。
 
 ### 3.4 表单、列表与反馈
 - 【必须】`NForm` + rules（中文提示），提交前 `formRef.validate()`；按钮 `:loading` 且入口防重复提交；关闭弹窗即重置状态。
@@ -117,23 +118,23 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 
 - 认证：除公开端点（`/api/health`、`/api/auth/{status,setup,login}`）外全部要求登录；默认拒绝、白名单放行。
 - 会话/Cookie：`HttpOnly` + `SameSite=Lax`（HTTPS 加 `Secure`），显式 `Max-Age`；登出/改密/停用失效。
-- CSRF、登录限速、安全响应头（`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`）、移除 `CorsLayer::permissive()`：均为【必须】，当前待整改。
+- CSRF、登录限速、安全响应头（`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`）、移除 `CorsLayer::permissive()`：均为【必须】，已实现（v0.5.0）并有集成测试覆盖。
 - 密码：scrypt 存量校验，argon2id 为整改目标；比较常量时间；登录错误统一文案不泄露账号存在性。
-- 资源授权：所有权限服务端强制；前端隐藏按钮不是安全边界；`GET /api/uploads/{id}` 必须校验当前用户可读账本引用/本人上传/管理员（待整改）。
+- 资源授权：所有权限服务端强制；前端隐藏按钮不是安全边界；`GET /api/uploads/{id}` 校验当前用户可读账本引用/本人上传/管理员，否则 404（已实现 v0.5.0）。
 - 文件：上传大小/类型校验、内容 SHA-256 去重、防路径穿越；私钥/含密钥文件 0600、目录 0700；子进程用参数数组不拼 shell。
 - 浏览器侧：不在 localStorage 存会话/密钥；不放开 CORS。
 
 ## 5. 测试与质量门禁
 
-- 【必须】提交前（与 CI 一致）：`cd web && npm run typecheck`、`cd web && npm run build`、`cargo test --release --locked --all-targets`；Rust 改动额外跑 `cargo clippy --all-targets -- -D warnings`、`cargo fmt --all -- --check`（整改后纳入 CI）。
+- 【必须】提交前（与 CI 一致）：`cd web && npm run typecheck`、`cd web && npm run build`、`cargo test --release --locked --all-targets`；Rust 改动额外跑 `cargo clippy --release --all-targets -- -D warnings`、`cargo fmt --all -- --check`（已纳入 CI）。
 - 【必须】改动页面自测：加载/空/错误/提交中/成功、宽屏/窄屏（含 390px）、浅/深主题、中/英文、无权限视图、刷新后状态。
 - 【必须】测试不访问真实外网/云；使用临时 `DATA_DIR` 与本地 mock；API 对照脚本只指向隔离副本。
 - 【应当】大组件（>600 行）拆分不趁手改；只随功能改动顺手拆，避免大范围搬家。
 
 ## 6. Git、版本与文档
 
-- Git 分支/提交/版本唯一权威见 [CONTRIBUTING.md](../CONTRIBUTING.md)：`preview` 日常开发；`master` 只接收正式里程碑版本的**单条**发布提交（由 preview cherry-pick/squash 压成，scope 为正式 `vX.Y.Z`）；`master` 禁止 alpha/beta/rc 提交或标签，预发布只留在 `preview`。版本级别判定（不兼容 → MAJOR；向后兼容新功能 → MINOR；仅修复 → PATCH）见 `CONTRIBUTING.md` §0。当前 `master` 为 4 条正式里程碑提交（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` 发布提交，附注标签），`preview` 与 `master` 已对齐并推送 `origin`；原开发历史保留在本地备份分支 `dev/pre-normalization-2026-12`（未推送）。
-- 文档职责（同一事实只维护一份）：`README` 对外手册；`AGENTS` 编码入口；`CONTRIBUTING` Git 权威；`docs/PLAN` 路线图与契约；`docs/PROGRESS` 实时状态与证据；`docs/DEPLOY` 部署运维；`docs/STANDARDS` 本文件；`docs/PITFALLS` 长期坑；`docs/ID_SPEC` / `docs/EBILLE_FORMAT` 领域规范；`docs/archive/` 只读快照。
+- Git 分支/提交/版本唯一权威见 [CONTRIBUTING.md](../CONTRIBUTING.md)：`preview` 日常开发；`master` 只接收正式里程碑版本的**单条**发布提交（由 preview cherry-pick/squash 压成，scope 为正式 `vX.Y.Z`）；`master` 禁止 alpha/beta/rc 提交或标签，预发布只留在 `preview`。版本级别判定（不兼容 → MAJOR；向后兼容新功能 → MINOR；仅修复 → PATCH）见 `CONTRIBUTING.md` §0。当前 `master` 为 5 条正式里程碑提交（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` 发布提交，附注标签），`preview` 已同步 `v0.5.0` 并推送 `origin`；原开发历史保留在本地备份分支 `dev/pre-normalization-2026-12`（未推送）。
+- 文档职责（同一事实只维护一份）：`README` 面向使用者的项目介绍与使用手册（不含计划 / 进度 / 内部实现细节）；`AGENTS` 编码入口；`CONTRIBUTING` Git 权威；`docs/PLAN` 路线图与契约；`docs/PROGRESS` 实时状态与证据；`docs/DEPLOY` 部署运维；`docs/STANDARDS` 本文件；`docs/PITFALLS` 长期坑；`docs/DESIGN` 前端工程与界面交互详述；`docs/API` 完整 REST 列表；`docs/ID_SPEC` / `docs/EBILLE_FORMAT` 领域规范；`docs/archive/` 只读快照。
 - 【必须】完成里程碑：实现 → 验证（测试/实测证据）→ 更新 PROGRESS/README → 再进入下一里程碑；未验证事项如实标注「未验证」。
 - 【必须】旧文档先 `git mv` 到 `docs/archive/<原名>-<YYYY-MM-DD>.md` 并在 `archive/README.md` 登记，不直接删除。
 

@@ -7,8 +7,10 @@ import {
   logout as logoutApi,
   setupAccount,
   updateProfile as updateProfileApi,
+  type AuthSession,
   type AuthUser,
 } from '@/api/auth'
+import { clearCsrfToken, setCsrfToken } from '@/api/http'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
@@ -19,15 +21,28 @@ export const useAuthStore = defineStore('auth', () => {
   const isAdmin = computed(() => user.value?.role === 'admin')
   const displayName = computed(() => user.value?.displayName ?? '')
 
+  function applySession(session: AuthSession): void {
+    user.value = session.user
+    setCsrfToken(session.csrfToken)
+    initialized.value = true
+  }
+
+  function clear(): void {
+    user.value = null
+    clearCsrfToken()
+    initialized.value = true
+  }
+
   async function ensureInitialized(): Promise<void> {
     if (initialized.value) {
       return
     }
 
     try {
-      user.value = await fetchMe()
+      applySession(await fetchMe())
     } catch {
       user.value = null
+      clearCsrfToken()
     } finally {
       initialized.value = true
     }
@@ -36,8 +51,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(username: string, password: string): Promise<void> {
     submitting.value = true
     try {
-      user.value = await loginApi({ username, password })
-      initialized.value = true
+      applySession(await loginApi({ username, password }))
     } finally {
       submitting.value = false
     }
@@ -50,8 +64,7 @@ export const useAuthStore = defineStore('auth', () => {
   }): Promise<void> {
     submitting.value = true
     try {
-      user.value = await setupAccount(input)
-      initialized.value = true
+      applySession(await setupAccount(input))
     } finally {
       submitting.value = false
     }
@@ -61,7 +74,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await logoutApi()
     } finally {
-      user.value = null
+      clear()
     }
   }
 
@@ -70,12 +83,13 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = await updateProfileApi({ displayName })
   }
 
-  /** 修改自己的密码（服务端会注销其他会话并给当前客户端换发新会话） */
+  /** 修改自己的密码（服务端会注销其他会话并给当前客户端换发新会话与新 CSRF token） */
   async function changePassword(
     currentPassword: string,
     newPassword: string,
   ): Promise<void> {
-    await changePasswordApi({ currentPassword, newPassword })
+    const csrfToken = await changePasswordApi({ currentPassword, newPassword })
+    setCsrfToken(csrfToken)
   }
 
   return {
@@ -91,5 +105,6 @@ export const useAuthStore = defineStore('auth', () => {
     logout,
     updateProfile,
     changePassword,
+    clear,
   }
 })

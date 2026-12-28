@@ -468,8 +468,8 @@ watch(
 </script>
 
 <template>
-  <div class="stats-panel">
-    <div class="metric-grid">
+  <n-el class="stats-panel">
+    <n-el class="metric-grid">
       <n-card :bordered="true" size="small" class="metric-card">
         <n-statistic :label="t('stats.totalSpend')" :value="formatMoney(totalSpend)" />
         <n-text depth="3" class="metric-sub">
@@ -524,44 +524,44 @@ watch(
           {{ maxBill?.title ?? '—' }}
         </n-text>
       </n-card>
-    </div>
+    </n-el>
 
-    <div class="stat-panels">
+    <n-el class="stat-panels">
       <!-- 顶级分类饼图 -->
       <n-card :title="t('stats.byCategoryTop')" size="small" class="stat-panel">
-        <div v-if="topCategoryRows.length === 0" class="chart-empty">
+        <n-el v-if="topCategoryRows.length === 0" class="chart-empty">
           {{ t('stats.noData') }}
-        </div>
-        <div v-show="topCategoryRows.length > 0" class="pie-chart-wrap">
-          <div ref="pieEl" class="chart-box" />
-          <div class="pie-center">
-            <span class="pie-center-label">{{ t('stats.totalSpend') }}</span>
-            <strong class="pie-center-value">{{ formatMoney(totalSpend) }}</strong>
-          </div>
-        </div>
+        </n-el>
+        <n-el v-show="topCategoryRows.length > 0" class="pie-chart-wrap">
+          <n-el ref="pieEl" class="chart-box" />
+          <n-el class="pie-center">
+            <n-el tag="span" class="pie-center-label">{{ t('stats.totalSpend') }}</n-el>
+            <n-el tag="strong" class="pie-center-value">{{ formatMoney(totalSpend) }}</n-el>
+          </n-el>
+        </n-el>
       </n-card>
 
       <!-- 全分类统计：Treemap -->
       <n-card :title="t('stats.byCategoryAll')" size="small" class="stat-panel">
-        <div v-if="allCategoryRows.length === 0" class="chart-empty">
+        <n-el v-if="allCategoryRows.length === 0" class="chart-empty">
           {{ t('stats.noData') }}
-        </div>
-        <div v-show="allCategoryRows.length > 0" class="chart-fill">
-          <div ref="treemapEl" class="chart-box" />
-        </div>
+        </n-el>
+        <n-el v-show="allCategoryRows.length > 0" class="chart-fill">
+          <n-el ref="treemapEl" class="chart-box" />
+        </n-el>
       </n-card>
 
       <!-- 按月趋势：折线图 -->
       <n-card :title="t('stats.byMonth')" size="small" class="stat-panel">
-        <div v-if="monthRows.length === 0" class="chart-empty">
+        <n-el v-if="monthRows.length === 0" class="chart-empty">
           {{ t('stats.noData') }}
-        </div>
-        <div v-show="monthRows.length > 0" class="chart-fill">
-          <div ref="lineEl" class="chart-box" />
-        </div>
+        </n-el>
+        <n-el v-show="monthRows.length > 0" class="chart-fill">
+          <n-el ref="lineEl" class="chart-box" />
+        </n-el>
       </n-card>
-    </div>
-  </div>
+    </n-el>
+  </n-el>
 </template>
 
 <style scoped>

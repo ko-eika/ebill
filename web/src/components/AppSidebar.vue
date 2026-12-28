@@ -247,33 +247,34 @@ async function handleUserSelect(key: string | number) {
 </script>
 
 <template>
-  <div class="sidebar-body" :class="{ 'is-collapsed': collapsed }">
-    <div v-if="showBrand" class="sidebar-logo">
+  <n-el class="sidebar-body" :class="{ 'is-collapsed': collapsed }">
+    <n-el v-if="showBrand" class="sidebar-logo">
       <!-- LOGO 图标本身即收起 / 展开触发器：悬浮时 E 字标淡出、按当前状态
            淡入箭头（展开态 = 左箭头「收起」，收起态 = 右箭头「展开」），离开恢复 LOGO -->
       <n-tooltip v-if="showToggle" trigger="hover" placement="right">
         <template #trigger>
-          <button
+          <n-button
             class="brand-toggle"
-            type="button"
+            quaternary
+            circle
             :class="{ 'is-collapsed': collapsed }"
             :aria-label="collapsed ? t('layout.expand') : t('layout.collapse')"
             @click="emit('toggle')"
           >
             <BrandMark class="brand-toggle-svg" />
             <ChevronLeftIcon class="brand-toggle-chevron" :size="18" />
-          </button>
+          </n-button>
         </template>
         {{ collapsed ? t('layout.expand') : t('layout.collapse') }}
       </n-tooltip>
-      <span v-else class="brand-toggle" aria-hidden="true">
+      <n-el tag="span" v-else class="brand-toggle" aria-hidden="true">
         <BrandMark class="brand-toggle-svg" />
-      </span>
-      <div class="brand-text">
-        <strong>EikaBill</strong>
-        <span>{{ t('app') }}</span>
-      </div>
-    </div>
+      </n-el>
+      <n-el class="brand-text">
+        <n-el tag="strong">EikaBill</n-el>
+        <n-el tag="span">{{ t('app') }}</n-el>
+      </n-el>
+    </n-el>
 
     <n-menu
       class="sidebar-menu"
@@ -287,7 +288,7 @@ async function handleUserSelect(key: string | number) {
     />
 
     <!-- 底部唯一入口：用户。点击弹出面板，内含账号卡片 + 界面语言 / 主题模式 / 主题配色 + 退出 -->
-    <div class="sidebar-footer">
+    <n-el class="sidebar-footer">
       <n-dropdown
         trigger="click"
         class="user-menu"
@@ -299,7 +300,7 @@ async function handleUserSelect(key: string | number) {
           <n-avatar round size="small" class="footer-avatar">{{
             initial
           }}</n-avatar>
-          <span class="footer-label">{{ auth.displayName }}</span>
+          <n-el tag="span" class="footer-label">{{ auth.displayName }}</n-el>
           <CaretDownIcon class="footer-caret" :size="12" />
         </n-button>
         <n-tooltip v-else trigger="hover">
@@ -311,7 +312,7 @@ async function handleUserSelect(key: string | number) {
           {{ auth.displayName }}
         </n-tooltip>
       </n-dropdown>
-    </div>
+    </n-el>
 
     <!-- 点击账号卡片后弹出的「修改个人信息」弹窗 -->
     <ProfileModal v-model:show="showProfile" />
@@ -323,7 +324,7 @@ async function handleUserSelect(key: string | number) {
       :title="t('appearance.customColorTitle')"
       :style="{ width: 'min(400px, calc(100vw - 32px))' }"
     >
-      <div class="custom-theme-color">
+      <n-el class="custom-theme-color">
         <n-text depth="3" class="custom-theme-hint">
           {{ t('appearance.customColorHint') }}
         </n-text>
@@ -333,7 +334,7 @@ async function handleUserSelect(key: string | number) {
           :modes="['hex']"
           :swatches="customSwatches"
         />
-        <div class="custom-theme-preview">
+        <n-el class="custom-theme-preview">
           <n-el
             class="custom-theme-preview-swatch"
             :style="{
@@ -344,12 +345,12 @@ async function handleUserSelect(key: string | number) {
           >
             Aa
           </n-el>
-          <div class="custom-theme-preview-meta">
-            <strong>{{ customDraftNormalized || '—' }}</strong>
-            <span>{{ t('appearance.customColorPreview') }}</span>
-          </div>
-        </div>
-      </div>
+          <n-el class="custom-theme-preview-meta">
+            <n-el tag="strong">{{ customDraftNormalized || '—' }}</n-el>
+            <n-el tag="span">{{ t('appearance.customColorPreview') }}</n-el>
+          </n-el>
+        </n-el>
+      </n-el>
       <template #footer>
         <n-space justify="end" :size="12">
           <n-button @click="showCustomColor = false">
@@ -365,7 +366,7 @@ async function handleUserSelect(key: string | number) {
         </n-space>
       </template>
     </n-modal>
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

@@ -352,21 +352,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="users-page">
-    <header class="page-head">
-      <div>
-        <h2>{{ t('users.title') }}</h2>
-        <p>{{ t('users.summary', { n: users.length, a: activeAdminCount }) }}</p>
-      </div>
+  <n-el class="users-page">
+    <n-el tag="header" class="page-head">
+      <n-el>
+        <n-el tag="h2">{{ t('users.title') }}</n-el>
+        <n-el tag="p">{{ t('users.summary', { n: users.length, a: activeAdminCount }) }}</n-el>
+      </n-el>
       <n-button type="primary" @click="openCreate">
         <template #icon><PlusIcon :size="16" /></template>
         {{ t('users.create') }}
       </n-button>
-    </header>
+    </n-el>
 
     <n-alert v-if="errorMessage" type="error" :bordered="false">
       <n-flex justify="space-between" align="center">
-        <span>{{ errorMessage }}</span>
+        <n-el tag="span">{{ errorMessage }}</n-el>
         <n-button text type="error" @click="loadUsers">{{
           t('common.retry')
         }}</n-button>
@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
       :user="resetting"
       @saved="handleResetSaved"
     />
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

@@ -11,7 +11,9 @@ pub fn data_dir_from_env() -> PathBuf {
             return if p.is_absolute() {
                 p
             } else {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(p)
+                std::env::current_dir()
+                    .unwrap_or_else(|_| PathBuf::from("."))
+                    .join(p)
             };
         }
     }
@@ -41,15 +43,20 @@ pub fn open_db(data_dir: &Path) -> Result<Connection, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
     let db_path = data_dir.join("eika-bill.db");
     let conn = Connection::open(&db_path).map_err(|e| format!("打开数据库失败：{e}"))?;
-    conn.busy_timeout(Duration::from_millis(5000)).map_err(|e| e.to_string())?;
-    conn.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
-    conn.pragma_update(None, "foreign_keys", "ON").map_err(|e| e.to_string())?;
+    conn.busy_timeout(Duration::from_millis(5000))
+        .map_err(|e| e.to_string())?;
+    conn.pragma_update(None, "journal_mode", "WAL")
+        .map_err(|e| e.to_string())?;
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .map_err(|e| e.to_string())?;
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|e| e.to_string())?;
     if version == 0 {
-        conn.execute_batch(SCHEMA_V9).map_err(|e| format!("初始化数据库失败：{e}"))?;
-        conn.pragma_update(None, "user_version", 9).map_err(|e| e.to_string())?;
+        conn.execute_batch(SCHEMA_V9)
+            .map_err(|e| format!("初始化数据库失败：{e}"))?;
+        conn.pragma_update(None, "user_version", 9)
+            .map_err(|e| e.to_string())?;
     } else if version != 9 {
         return Err(format!(
             "数据库结构版本为 {version}，当前 Rust 后端仅支持 v9；请先使用旧版 Node 服务完成迁移或恢复备份"

@@ -18,7 +18,11 @@ pub struct LedgerAccess {
     pub can_delete_ledger: bool,
 }
 
-pub fn build_access(conn: &Connection, ledger: LedgerRow, user: &PublicUser) -> ApiResult<LedgerAccess> {
+pub fn build_access(
+    conn: &Connection,
+    ledger: LedgerRow,
+    user: &PublicUser,
+) -> ApiResult<LedgerAccess> {
     let member = find_member_by_user_id(conn, &ledger.id, &user.id)?;
     let admin = user.role == "admin";
     let can_read = member.is_some() || admin;
@@ -45,7 +49,11 @@ pub fn build_access(conn: &Connection, ledger: LedgerRow, user: &PublicUser) -> 
     })
 }
 
-pub fn get_access(conn: &Connection, ledger_id: &str, user: &PublicUser) -> ApiResult<Option<LedgerAccess>> {
+pub fn get_access(
+    conn: &Connection,
+    ledger_id: &str,
+    user: &PublicUser,
+) -> ApiResult<Option<LedgerAccess>> {
     let ledger = match get_ledger_row(conn, ledger_id) {
         Ok(l) => l,
         Err(_) => return Ok(None),
@@ -53,10 +61,17 @@ pub fn get_access(conn: &Connection, ledger_id: &str, user: &PublicUser) -> ApiR
     Ok(Some(build_access(conn, ledger, user)?))
 }
 
-pub fn require_ledger_read(conn: &Connection, ledger_id: &str, user: &PublicUser) -> ApiResult<LedgerAccess> {
+pub fn require_ledger_read(
+    conn: &Connection,
+    ledger_id: &str,
+    user: &PublicUser,
+) -> ApiResult<LedgerAccess> {
     match get_access(conn, ledger_id, user)? {
         Some(access) if access.can_read => Ok(access),
-        _ => Err(ApiError::not_found("LEDGER_NOT_FOUND", "账本不存在或你没有访问权限")),
+        _ => Err(ApiError::not_found(
+            "LEDGER_NOT_FOUND",
+            "账本不存在或你没有访问权限",
+        )),
     }
 }
 

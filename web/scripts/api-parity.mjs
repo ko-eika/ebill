@@ -3,9 +3,9 @@
  *
  * 用法（在 `web/` 目录下执行）：
  *   1. 准备隔离数据副本：复制 data/ 到临时目录（不要直接对运行库执行）
- *   2. 启动待测服务：PORT=3000 DATA_DIR=/tmp/copy target/release/eikabill-server
+ *   2. 启动待测服务：PORT=8101 DATA_DIR=/tmp/copy target/release/eikabill-server
  *      （默认 BASE_PATH=/ebill，接口在 /ebill/api 下；若以 BASE_PATH=/ 启动则传 BASE_PATH=/）
- *   3. TEST_DB=/tmp/copy/eika-bill.db BASE=http://127.0.0.1:3000 npm run test:parity
+ *   3. TEST_DB=/tmp/copy/eika-bill.db BASE=http://127.0.0.1:8101 npm run test:parity
  *
  * 依赖 `web/` 的 devDependencies（better-sqlite3、fflate）：先 `cd web && npm install`。
  */
@@ -26,6 +26,7 @@ const PASS_HASH = 'scrypt$8jOTL805AU6Jn3nc_Yfl-Q$CNlXMvZeroH8fttk3KOT51LtIXV65fJ
 db.prepare("UPDATE users SET password_hash = ? WHERE username = 'eika'").run(PASS_HASH)
 
 let cookie = ''
+let csrf = ''
 let failures = 0
 let passes = 0
 function assert(cond, msg, extra = '') {
@@ -37,6 +38,8 @@ const sha = (u8) => crypto.createHash('sha256').update(u8).digest('hex')
 async function call(path, opts = {}) {
   const headers = { Connection: 'close', ...(opts.headers || {}) }
   if (cookie) headers.Cookie = cookie
+  const method = (opts.method || 'GET').toUpperCase()
+  if (csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method)) headers['X-CSRF-Token'] = csrf
   const res = await fetch(API + path, { ...opts, headers })
   const setc = res.headers.get('set-cookie')
   if (setc) cookie = setc.split(';')[0]
@@ -47,6 +50,8 @@ async function jcall(path, opts = {}) {
   const text = await res.text()
   let body
   try { body = JSON.parse(text) } catch { body = { _raw: text.slice(0, 200) } }
+  // 登录 / 初始化 / auth/me / change-password 响应会返回与会话绑定的 CSRF token
+  if (body && typeof body.csrfToken === 'string') csrf = body.csrfToken
   return { res, body, status: res.status }
 }
 const jsonReq = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })

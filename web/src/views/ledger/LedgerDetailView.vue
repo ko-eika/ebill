@@ -73,10 +73,10 @@ function letter(name: string): string {
 </script>
 
 <template>
-  <div class="ledger-detail">
+  <n-el class="ledger-detail">
     <n-alert v-if="store.loadError" type="error" :bordered="false">
       <n-flex justify="space-between" align="center">
-        <span>{{ store.loadError }}</span>
+        <n-el tag="span">{{ store.loadError }}</n-el>
         <n-button text type="error" @click="store.reload()">{{
           t('common.retry')
         }}</n-button>
@@ -86,7 +86,7 @@ function letter(name: string): string {
     <n-spin v-else-if="loading" size="large" class="detail-loading" />
 
     <template v-else-if="ledger">
-      <header class="ledger-head">
+      <n-el tag="header" class="ledger-head">
         <n-button
           quaternary
           circle
@@ -106,9 +106,9 @@ function letter(name: string): string {
           {{ letter(ledger.name) }}
         </n-avatar>
 
-        <div class="head-main">
-          <div class="title-line">
-            <h2>{{ ledger.name }}</h2>
+        <n-el class="head-main">
+          <n-el class="title-line">
+            <n-el tag="h2">{{ ledger.name }}</n-el>
             <n-tag
               v-if="myPermissionLabel"
               type="info"
@@ -119,17 +119,17 @@ function letter(name: string): string {
             >
               {{ myPermissionLabel }}
             </n-tag>
-          </div>
-          <p class="head-meta">
-            <span>{{ t('ledgers.memberCount', { n: ledger.members.length }) }}</span>
-            <span class="dot">·</span>
-            <span>{{ t('ledgers.billCount', { n: ledger.bills.length }) }}</span>
+          </n-el>
+          <n-el tag="p" class="head-meta">
+            <n-el tag="span">{{ t('ledgers.memberCount', { n: ledger.members.length }) }}</n-el>
+            <n-el tag="span" class="dot">·</n-el>
+            <n-el tag="span">{{ t('ledgers.billCount', { n: ledger.bills.length }) }}</n-el>
             <template v-if="ledger.description">
-              <span class="dot">·</span>
-              <span class="head-desc">{{ ledger.description }}</span>
+              <n-el tag="span" class="dot">·</n-el>
+              <n-el tag="span" class="head-desc">{{ ledger.description }}</n-el>
             </template>
-          </p>
-        </div>
+          </n-el>
+        </n-el>
 
         <n-button
           quaternary
@@ -166,7 +166,7 @@ function letter(name: string): string {
           </n-g-avatar-group>
           <n-el tag="span" class="members-label">{{ t('ledger.members') }}</n-el>
         </n-button>
-      </header>
+      </n-el>
 
       <n-tabs
         :value="activeTab"
@@ -179,9 +179,9 @@ function letter(name: string): string {
         </n-tab>
       </n-tabs>
 
-      <div class="ledger-tab-body">
+      <n-el class="ledger-tab-body">
         <router-view />
-      </div>
+      </n-el>
 
       <MembersDrawer v-model:show="showMembers" :ledger="ledger" />
     </template>
@@ -196,7 +196,7 @@ function letter(name: string): string {
         <n-button @click="goBack">{{ t('ledgers.back') }}</n-button>
       </template>
     </n-result>
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

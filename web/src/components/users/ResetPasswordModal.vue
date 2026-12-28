@@ -102,13 +102,13 @@ async function handleSubmit() {
     :closable="!submitting"
     @update:show="emit('update:show', $event)"
   >
-    <p class="target">
+    <n-el tag="p" class="target">
       {{
         user
           ? t('users.resetTarget', { name: user.displayName })
           : t('users.resetTitle')
       }}
-    </p>
+    </n-el>
 
     <n-alert
       v-if="errorMessage"

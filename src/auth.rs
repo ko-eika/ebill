@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+
 use axum::body::Bytes;
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
@@ -17,7 +20,95 @@ use crate::state::AppState;
 use crate::util::{hex_encode, iso_from_ms, now_ms, sha256_hex};
 
 pub const SESSION_COOKIE: &str = "eikabill_session";
+/// 非安全方法（非 GET/HEAD/OPTIONS）必须携带的 CSRF 请求头。
+pub const CSRF_HEADER: &str = "x-csrf-token";
 const SESSION_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// 登录失败限速：同一「用户名 + 客户端标识」在窗口内最多失败 5 次。
+const LOGIN_WINDOW_MS: i64 = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES: usize = 5;
+
+#[derive(Default)]
+pub struct LoginLimiter {
+    attempts: Mutex<HashMap<String, Vec<i64>>>,
+}
+
+impl LoginLimiter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 已触发限速时返回建议等待秒数（`Retry-After`），否则返回 `None`。
+    pub fn retry_after_secs(&self, key: &str) -> Option<u64> {
+        let mut map = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        let list = map.entry(key.to_string()).or_default();
+        list.retain(|t| now - *t < LOGIN_WINDOW_MS);
+        if list.len() >= LOGIN_MAX_FAILURES {
+            let oldest = list.iter().min().copied().unwrap_or(now);
+            let wait_ms = (oldest + LOGIN_WINDOW_MS - now).max(1000);
+            Some(((wait_ms + 999) / 1000) as u64)
+        } else {
+            None
+        }
+    }
+
+    pub fn record_failure(&self, key: &str) {
+        let mut map = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        // 顺带清理过期条目，避免长期运行后表无限增长。
+        map.retain(|_, list| {
+            list.retain(|t| now - *t < LOGIN_WINDOW_MS);
+            !list.is_empty()
+        });
+        map.entry(key.to_string()).or_default().push(now);
+    }
+
+    pub fn reset(&self, key: &str) {
+        let mut map = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(key);
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// 由会话令牌派生 CSRF token：不随机会话泄露给脚本（会话在 HttpOnly Cookie 里），
+/// 绑定当前会话，换会话即失效。
+pub fn csrf_token_for(session_token: &str) -> String {
+    sha256_hex(format!("eikabill-csrf:{session_token}").as_bytes())
+}
+
+/// 登录限速的客户端标识：优先反向代理传入的 `X-Real-IP` / `X-Forwarded-For` 首项。
+fn client_key(username: &str, headers: &HeaderMap) -> String {
+    let ip = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(',').next())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".to_string());
+    format!("{}|{}", username.to_lowercase(), ip)
+}
+
+fn csrf_rejected() -> Response {
+    ApiError::new(403, "CSRF_INVALID", "CSRF 校验失败，请刷新页面后重试").into_response()
+}
 
 #[derive(Debug, Clone)]
 pub struct AuthUser(pub Option<PublicUser>);
@@ -36,16 +127,28 @@ impl AuthUser {
     }
 }
 
-pub async fn attach_user(
-    State(state): State<AppState>,
-    mut req: Request,
-    next: Next,
-) -> Response {
+pub async fn attach_user(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+    let method = req.method().clone();
     let token = read_session_token(req.headers());
-    let user = token.and_then(|t| {
+    let user = token.as_deref().and_then(|t| {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
-        resolve_session(&conn, &t)
+        resolve_session(&conn, t)
     });
+    // 已登录会话的非安全方法必须携带与会话绑定的 X-CSRF-Token（常量时间比较）。
+    let is_safe = matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if !is_safe {
+        if let (Some(token), Some(_)) = (token.as_deref(), user.as_ref()) {
+            let expected = csrf_token_for(token);
+            let provided = req
+                .headers()
+                .get(CSRF_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if !constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+                return csrf_rejected();
+            }
+        }
+    }
     req.extensions_mut().insert(AuthUser(user));
     next.run(req).await
 }
@@ -68,7 +171,11 @@ pub fn read_session_token(headers: &HeaderMap) -> Option<String> {
 /// 会话 Cookie 的 `Path`：根路径部署用 `/`，子路径部署（`BASE_PATH`）用前缀本身，
 /// 避免与同一域名下其它应用共享会话 Cookie。
 pub fn cookie_path(base_path: &str) -> &str {
-    if base_path.is_empty() { "/" } else { base_path }
+    if base_path.is_empty() {
+        "/"
+    } else {
+        base_path
+    }
 }
 
 fn cookie_attrs(secure: bool, base_path: &str) -> String {
@@ -79,7 +186,17 @@ fn cookie_attrs(secure: bool, base_path: &str) -> String {
     attrs
 }
 
-pub fn create_session(conn: &Connection, user_id: &str, secure: bool, base_path: &str) -> ApiResult<String> {
+pub struct CreatedSession {
+    pub cookie: String,
+    pub csrf_token: String,
+}
+
+pub fn create_session(
+    conn: &Connection,
+    user_id: &str,
+    secure: bool,
+    base_path: &str,
+) -> ApiResult<CreatedSession> {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
@@ -88,14 +205,23 @@ pub fn create_session(conn: &Connection, user_id: &str, secure: bool, base_path:
         "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
         params![sha256_hex(token.as_bytes()), user_id, now, now + SESSION_TTL_MS],
     )?;
-    Ok(format!(
-        "{SESSION_COOKIE}={token}; Max-Age={}; {}",
-        SESSION_TTL_MS / 1000,
-        cookie_attrs(secure, base_path)
-    ))
+    let csrf_token = csrf_token_for(&token);
+    Ok(CreatedSession {
+        cookie: format!(
+            "{SESSION_COOKIE}={token}; Max-Age={}; {}",
+            SESSION_TTL_MS / 1000,
+            cookie_attrs(secure, base_path)
+        ),
+        csrf_token,
+    })
 }
 
-pub fn clear_session(conn: &Connection, headers: &HeaderMap, secure: bool, base_path: &str) -> ApiResult<String> {
+pub fn clear_session(
+    conn: &Connection,
+    headers: &HeaderMap,
+    secure: bool,
+    base_path: &str,
+) -> ApiResult<String> {
     if let Some(token) = read_session_token(headers) {
         let _ = conn.execute(
             "DELETE FROM sessions WHERE token_hash = ?1",
@@ -137,7 +263,10 @@ pub fn resolve_session(conn: &Connection, token: &str) -> Option<PublicUser> {
     match row {
         Some((user, expires_at)) => {
             if expires_at <= now_ms() {
-                let _ = conn.execute("DELETE FROM sessions WHERE token_hash = ?1", params![token_hash]);
+                let _ = conn.execute(
+                    "DELETE FROM sessions WHERE token_hash = ?1",
+                    params![token_hash],
+                );
                 None
             } else {
                 Some(user.to_public())
@@ -160,7 +289,11 @@ pub fn hash_password(password: &str) -> ApiResult<String> {
     scrypt(password.as_bytes(), &salt, &scrypt_params(), &mut out)
         .map_err(|_| ApiError::internal())?;
     let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    Ok(format!("scrypt${}${}", engine.encode(salt), engine.encode(out)))
+    Ok(format!(
+        "scrypt${}${}",
+        engine.encode(salt),
+        engine.encode(out)
+    ))
 }
 
 pub fn verify_password(password: &str, stored: &str) -> bool {
@@ -242,7 +375,11 @@ struct ChangePasswordReq {
 pub async fn auth_status(State(state): State<AppState>) -> ApiResult<Response> {
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
-    Ok(json_response(200, &json!({ "initialized": count > 0 }), None))
+    Ok(json_response(
+        200,
+        &json!({ "initialized": count > 0 }),
+        None,
+    ))
 }
 
 pub async fn auth_setup(State(state): State<AppState>, body: Bytes) -> ApiResult<Response> {
@@ -259,19 +396,23 @@ pub async fn auth_setup(State(state): State<AppState>, body: Bytes) -> ApiResult
         .map_err(|_| ApiError::internal())??;
     let now = now_ms();
     let id = state.next_id()?;
-    let cookie;
+    let session;
     {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
         if count > 0 {
-            return Err(ApiError::new(409, "ALREADY_INITIALIZED", "账号已创建，请直接登录"));
+            return Err(ApiError::new(
+                409,
+                "ALREADY_INITIALIZED",
+                "账号已创建，请直接登录",
+            ));
         }
         conn.execute(
             "INSERT INTO users (id, username, display_name, password_hash, role, is_active, created_at)
              VALUES (?1, ?2, ?3, ?4, 'admin', 1, ?5)",
             params![id, username, display_name, password_hash, now],
         )?;
-        cookie = create_session(&conn, &id, state.cookie_secure, &state.base_path)?;
+        session = create_session(&conn, &id, state.cookie_secure, &state.base_path)?;
     }
     let user = UserRow {
         id,
@@ -282,10 +423,18 @@ pub async fn auth_setup(State(state): State<AppState>, body: Bytes) -> ApiResult
         is_active: 1,
         created_at: now,
     };
-    Ok(json_response(201, &json!({ "user": user.to_public() }), Some(cookie)))
+    Ok(json_response(
+        201,
+        &json!({ "user": user.to_public(), "csrfToken": session.csrf_token }),
+        Some(session.cookie),
+    ))
 }
 
-pub async fn auth_login(State(state): State<AppState>, body: Bytes) -> ApiResult<Response> {
+pub async fn auth_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
     let input: LoginReq = crate::validation::parse_json(&body)?;
     let username = input.username.trim().to_string();
     if username.is_empty() {
@@ -293,6 +442,13 @@ pub async fn auth_login(State(state): State<AppState>, body: Bytes) -> ApiResult
     }
     if input.password.is_empty() {
         return Err(ApiError::validation("password", "请输入密码"));
+    }
+    let limiter_key = client_key(&username, &headers);
+    if let Some(retry_after) = state.login_limiter.retry_after_secs(&limiter_key) {
+        return Err(
+            ApiError::new(429, "TOO_MANY_REQUESTS", "登录尝试过于频繁，请稍后再试")
+                .with_retry_after(retry_after),
+        );
     }
     let user = {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -315,22 +471,36 @@ pub async fn auth_login(State(state): State<AppState>, body: Bytes) -> ApiResult
     };
     let user = match user {
         Some(u) if valid => u,
-        _ => return Err(ApiError::new(401, "INVALID_CREDENTIALS", "用户名或密码错误")),
+        _ => {
+            state.login_limiter.record_failure(&limiter_key);
+            return Err(ApiError::new(
+                401,
+                "INVALID_CREDENTIALS",
+                "用户名或密码错误",
+            ));
+        }
     };
     if user.is_active != 1 {
-        return Err(ApiError::new(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员"));
+        state.login_limiter.record_failure(&limiter_key);
+        return Err(ApiError::new(
+            403,
+            "ACCOUNT_DISABLED",
+            "账号已停用，请联系管理员",
+        ));
     }
-    let cookie = {
+    state.login_limiter.reset(&limiter_key);
+    let session = {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
         create_session(&conn, &user.id, state.cookie_secure, &state.base_path)?
     };
-    Ok(json_response(200, &json!({ "user": user.to_public() }), Some(cookie)))
+    Ok(json_response(
+        200,
+        &json!({ "user": user.to_public(), "csrfToken": session.csrf_token }),
+        Some(session.cookie),
+    ))
 }
 
-pub async fn auth_logout(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> ApiResult<Response> {
+pub async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     let cookie = {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
         clear_session(&conn, &headers, state.cookie_secure, &state.base_path)?
@@ -338,9 +508,19 @@ pub async fn auth_logout(
     Ok(json_response(200, &json!({ "ok": true }), Some(cookie)))
 }
 
-pub async fn auth_me(Extension(auth): Extension<AuthUser>) -> ApiResult<Response> {
+pub async fn auth_me(
+    Extension(auth): Extension<AuthUser>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
     let user = auth.require()?;
-    Ok(json_response(200, &json!({ "user": user }), None))
+    let csrf_token = read_session_token(&headers)
+        .map(|t| csrf_token_for(&t))
+        .unwrap_or_default();
+    Ok(json_response(
+        200,
+        &json!({ "user": user, "csrfToken": csrf_token }),
+        None,
+    ))
 }
 
 pub async fn auth_update_me(
@@ -350,7 +530,8 @@ pub async fn auth_update_me(
 ) -> ApiResult<Response> {
     let user = auth.require()?;
     let input: ProfileReq = crate::validation::parse_json(&body)?;
-    let display_name = crate::validation::validate_display_name(&input.display_name, "displayName")?;
+    let display_name =
+        crate::validation::validate_display_name(&input.display_name, "displayName")?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     conn.execute(
         "UPDATE users SET display_name = ?1 WHERE id = ?2",
@@ -361,7 +542,11 @@ pub async fn auth_update_me(
         params![user.id],
         map_user_row,
     )?;
-    Ok(json_response(200, &json!({ "user": row.to_public() }), None))
+    Ok(json_response(
+        200,
+        &json!({ "user": row.to_public() }),
+        None,
+    ))
 }
 
 pub async fn auth_change_password(
@@ -390,13 +575,17 @@ pub async fn auth_change_password(
         .await
         .map_err(|_| ApiError::internal())?;
     if !valid {
-        return Err(ApiError::new(400, "INVALID_CURRENT_PASSWORD", "当前密码不正确"));
+        return Err(ApiError::new(
+            400,
+            "INVALID_CURRENT_PASSWORD",
+            "当前密码不正确",
+        ));
     }
     let new_password = input.new_password;
     let new_hash = tokio::task::spawn_blocking(move || hash_password(&new_password))
         .await
         .map_err(|_| ApiError::internal())??;
-    let cookie = {
+    let session = {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE users SET password_hash = ?1 WHERE id = ?2",
@@ -406,7 +595,11 @@ pub async fn auth_change_password(
         create_session(&conn, &user.id, state.cookie_secure, &state.base_path)?
     };
     let _ = headers;
-    Ok(json_response(200, &json!({ "ok": true }), Some(cookie)))
+    Ok(json_response(
+        200,
+        &json!({ "ok": true, "csrfToken": session.csrf_token }),
+        Some(session.cookie),
+    ))
 }
 
 pub fn map_user_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {

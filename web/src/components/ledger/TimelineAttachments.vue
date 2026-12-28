@@ -34,7 +34,7 @@ function openFile(attachment: BillAttachment) {
 </script>
 
 <template>
-  <div v-if="attachments.length > 0" class="timeline-attachments">
+  <n-el v-if="attachments.length > 0" class="timeline-attachments">
     <n-image-group v-if="imageAttachments.length > 0">
       <n-tooltip
         v-for="attachment in imageAttachments"
@@ -91,7 +91,7 @@ function openFile(attachment: BillAttachment) {
         </n-el>
       </n-el>
     </n-tooltip>
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

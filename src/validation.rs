@@ -5,17 +5,12 @@ use std::fmt;
 use crate::error::{ApiError, ApiResult};
 
 /// 区分 JSON 字段缺省（Absent）与显式 null（Null）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Nullable<T> {
+    #[default]
     Absent,
     Null,
     Value(T),
-}
-
-impl<T> Default for Nullable<T> {
-    fn default() -> Self {
-        Nullable::Absent
-    }
 }
 
 impl<T> Nullable<T> {
@@ -90,7 +85,14 @@ pub fn trim_required(value: &str, path: &str, message: &str) -> ApiResult<String
     Ok(v.to_string())
 }
 
-pub fn check_len(value: &str, path: &str, min: usize, max: usize, min_msg: &str, max_msg: &str) -> ApiResult<()> {
+pub fn check_len(
+    value: &str,
+    path: &str,
+    min: usize,
+    max: usize,
+    min_msg: &str,
+    max_msg: &str,
+) -> ApiResult<()> {
     let len = value.chars().count();
     if len < min {
         return Err(ApiError::validation(path, min_msg));
@@ -103,9 +105,22 @@ pub fn check_len(value: &str, path: &str, min: usize, max: usize, min_msg: &str,
 
 pub fn validate_username(value: &str) -> ApiResult<String> {
     let v = value.trim();
-    check_len(v, "username", 2, 32, "用户名至少 2 个字符", "用户名最多 32 个字符")?;
-    if !v.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-        return Err(ApiError::validation("username", "用户名只能包含字母、数字、下划线或短横线"));
+    check_len(
+        v,
+        "username",
+        2,
+        32,
+        "用户名至少 2 个字符",
+        "用户名最多 32 个字符",
+    )?;
+    if !v
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(ApiError::validation(
+            "username",
+            "用户名只能包含字母、数字、下划线或短横线",
+        ));
     }
     Ok(v.to_string())
 }
@@ -164,7 +179,10 @@ pub fn validate_date(value: &str, path: &str) -> ApiResult<String> {
             }
         });
     if !ok {
-        return Err(ApiError::validation(path, "日期格式不正确（应为 YYYY-MM-DD）"));
+        return Err(ApiError::validation(
+            path,
+            "日期格式不正确（应为 YYYY-MM-DD）",
+        ));
     }
     Ok(value.to_string())
 }
@@ -184,7 +202,10 @@ pub fn validate_paid_at(value: &str, path: &str) -> ApiResult<String> {
             }
         });
     if !ok {
-        return Err(ApiError::validation(path, "付款时间格式不正确（应为 YYYY-MM-DD HH:mm）"));
+        return Err(ApiError::validation(
+            path,
+            "付款时间格式不正确（应为 YYYY-MM-DD HH:mm）",
+        ));
     }
     Ok(value.to_string())
 }
@@ -214,7 +235,10 @@ pub struct AttachmentRef {
     pub id: String,
 }
 
-pub fn validate_attachments(list: Option<Vec<AttachmentRef>>, path: &str) -> ApiResult<Vec<AttachmentRef>> {
+pub fn validate_attachments(
+    list: Option<Vec<AttachmentRef>>,
+    path: &str,
+) -> ApiResult<Vec<AttachmentRef>> {
     let items = list.unwrap_or_default();
     if items.len() > 20 {
         return Err(ApiError::validation(path, "附件最多 20 个"));

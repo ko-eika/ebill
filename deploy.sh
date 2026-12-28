@@ -47,14 +47,14 @@ with open(dst, "w", encoding="utf-8") as f:
 PY
 chmod 600 "$TMP_ENV"
 
-HOST_PORT="${HOST_PORT:-3000}"
+HOST_PORT="${HOST_PORT:-8101}"
 mkdir -p data
 
 docker rm -f eikabill >/dev/null 2>&1 || true
 docker run -d \
   --name eikabill \
   --restart unless-stopped \
-  -p "${HOST_PORT}:3000" \
+  -p "${HOST_PORT}:8101" \
   --env-file "$TMP_ENV" \
   -v "$(pwd)/data:/data" \
   --user "$(id -u):$(id -g)" \

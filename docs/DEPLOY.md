@@ -1,6 +1,6 @@
 # EikaBill 部署手册
 
-> 更新：2026-12-28（统一发布方式：本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像，与 FrpCert 一致；部署目录不放源码；标准多阶段 `Dockerfile` 保留为备选；支持 `BASE_PATH` 子路径部署）。当前生产环境：**evo**（`192.168.1.8`），直连面板 `http://192.168.1.8:3000/ebill/`，经 FrpCert 反向代理的公网地址 `https://app.koeika.cn/ebill/`（反代只暴露 `/ebill/` 前缀，默认 `BASE_PATH=/ebill`）。适用范围：自托管单实例部署。
+> 更新：2026-12-29（端口重新分配：默认与生产端口由 `3000` 调整为 `8101`，同机 FrpCert 面板为 `8100`，两者连续且 frpcert < ebill；容器内监听、宿主机映射、前端开发代理与 FrpCert 反代上游同步）。2026-12-28（统一发布方式：本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像，与 FrpCert 一致；部署目录不放源码；标准多阶段 `Dockerfile` 保留为备选；支持 `BASE_PATH` 子路径部署）。当前生产环境：**evo**（`192.168.1.8`），直连面板 `http://192.168.1.8:8101/ebill/`，经 FrpCert 反向代理的公网地址 `https://app.koeika.cn/ebill/`（反代只暴露 `/ebill/` 前缀，默认 `BASE_PATH=/ebill`）。适用范围：自托管单实例部署。
 > 契约与路线见 [PLAN.md](./PLAN.md)；当前状态见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 1. 产物说明
@@ -8,7 +8,7 @@
 - 前端 `web/dist` 在编译期由根 `build.rs` 内嵌进 Rust 二进制 `eikabill-server`；运行时只需单文件二进制 + 外部 `DATA_DIR`（默认 `data`，容器 `/data`）。
 - 路由（默认 `BASE_PATH=/ebill`）：`/ebill/` 提供内嵌 SPA 与静态资源；`/` 自动跳转 `/ebill/`；`/ebill/api/*` 为 JSON API；前端路由（如 `/ebill/users`）回退注入 `<base href="/ebill/">` 的 `index.html`；根路径只保留 `GET /api/health` 供健康检查。设 `BASE_PATH=/` 时面板与 API 均在根路径（`/api/*`）。
 - 数据库：SQLite v9（`eika-bill.db`，WAL + 外键）；附件文件在 `DATA_DIR/uploads/`。
-- 运行镜像非 root（`eikabill`，uid/gid 10001），监听 `3000`，健康检查 `GET /api/health`。
+- 运行镜像非 root（`eikabill`，uid/gid 10001），监听 `8101`，健康检查 `GET /api/health`。
 - 仓库提供两种镜像方式（与 FrpCert 一致）：
   - **evo 当前方式（第 2–3 节）**：本机 `x86_64-unknown-linux-musl` 交叉编译静态二进制 → 上传到部署目录 `image/` → `image/Dockerfile` 轻量镜像构建。**部署目录不放源码。**
   - **标准 Dockerfile（第 4 节，备选）**：仓库根 `Dockerfile` 三阶段（node → rust → debian-slim）从源码构建，用于有 Docker 的 Linux 环境。
@@ -17,7 +17,7 @@
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` | `3000` | 后端监听端口 |
+| `PORT` | `8101` | 后端监听端口 |
 | `DATA_DIR` | `data`（容器内固定 `/data`） | SQLite、`uploads/` 根目录；启动后权限收紧 |
 | `BASE_PATH` | `/ebill` | 访问路径前缀：面板与 API 挂在 `<BASE_PATH>/`、`<BASE_PATH>/api`；设 `/` 挂到根路径；Cookie Path 跟随前缀；不能以 `/api` 开头 |
 | `COOKIE_SECURE` | 未设置 | HTTPS 部署时设 `true` 给会话 Cookie 加 `Secure` |
@@ -80,14 +80,14 @@
 
 ```bash
 cd /vol1/1000/docker/ebill
-./deploy.sh                      # HOST_PORT 可覆盖宿主机映射端口（默认 3000）
+./deploy.sh                      # HOST_PORT 可覆盖宿主机映射端口（默认 8101）
 ```
 
-- `deploy.sh` 会执行 `docker build -t eikabill:latest ./image`，然后 `docker rm -f eikabill` 再 `docker run -d --name eikabill --restart unless-stopped -p "${HOST_PORT:-3000}:3000" --env-file <去引号后的 .env> -v "$(pwd)/data:/data" --user "$(id -u):$(id -g)" eikabill:latest`。临时 env 文件由 `.env` 去掉外层引号生成（`chmod 600`，`trap` 清理）。
-- 容器监听固定 `3000`，宿主机映射由 `HOST_PORT` 控制。`--user "$(id -u):$(id -g)"` 让容器以宿主机 `data/` 的属主身份运行，避免绑定挂载目录无写权限（镜像默认用户 `eikabill`，uid 10001）。
+- `deploy.sh` 会执行 `docker build -t eikabill:latest ./image`，然后 `docker rm -f eikabill` 再 `docker run -d --name eikabill --restart unless-stopped -p "${HOST_PORT:-8101}:8101" --env-file <去引号后的 .env> -v "$(pwd)/data:/data" --user "$(id -u):$(id -g)" eikabill:latest`。临时 env 文件由 `.env` 去掉外层引号生成（`chmod 600`，`trap` 清理）。
+- 容器监听固定 `8101`，宿主机映射由 `HOST_PORT` 控制。`--user "$(id -u):$(id -g)"` 让容器以宿主机 `data/` 的属主身份运行，避免绑定挂载目录无写权限（镜像默认用户 `eikabill`，uid 10001）。
 - 统一用 `./deploy.sh`（`docker run --env-file`）重建容器，不要用 docker compose（Compose v2 会把环境变量转成 map 再下发，顺序随机）。
-- 验证（2026-12-28 已在 evo 实跑）：容器 `healthy`；`GET http://127.0.0.1:3000/api/health` 200；`/ebill/` 200；`GET /ebill/api/auth/status` 返回 `{"initialized":false}`；经 `https://app.koeika.cn/ebill/` 访问页面、静态资源与 `/ebill/api/*` 均 200。
-- **反向代理约定**（FrpCert 反代服务页对 `app.koeika.cn` 的配置）：只暴露 `/ebill/`（与 `= /ebill`）并**原样保留前缀**转发到 `http://127.0.0.1:3000`，`proxy_pass` 结尾**不要加 `/`**；同时带上 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto https`。不要只转发页面而漏掉 `/ebill/api/*`（前端 API 与静态资源都在 `/ebill/` 下）。
+- 验证（2026-12-28 已在 evo 实跑）：容器 `healthy`；`GET http://127.0.0.1:8101/api/health` 200；`/ebill/` 200；`GET /ebill/api/auth/status` 返回 `{"initialized":false}`；经 `https://app.koeika.cn/ebill/` 访问页面、静态资源与 `/ebill/api/*` 均 200。
+- **反向代理约定**（FrpCert 反代服务页对 `app.koeika.cn` 的配置）：只暴露 `/ebill/`（与 `= /ebill`）并**原样保留前缀**转发到 `http://127.0.0.1:8101`，`proxy_pass` 结尾**不要加 `/`**；同时带上 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto https`。不要只转发页面而漏掉 `/ebill/api/*`（前端 API 与静态资源都在 `/ebill/` 下）。
 
 ### 3.4 更新与回滚
 
@@ -105,19 +105,19 @@ cp .env.example .env && chmod 600 .env
 
 # 或手动构建与运行
 docker build -t eikabill:latest .
-docker run -d --name eikabill -p 3000:3000 -v eikabill-data:/data eikabill:latest
-docker run -d --name eikabill -p 3000:3000 --user "$(id -u):$(id -g)" \
+docker run -d --name eikabill -p 8101:8101 -v eikabill-data:/data eikabill:latest
+docker run -d --name eikabill -p 8101:8101 --user "$(id -u):$(id -g)" \
   -v "$(pwd)/data:/data" eikabill:latest
 
 # 直接运行本机二进制（不使用容器）
 cd web && npm ci && npm run typecheck && npm run build   # 先产出 web/dist
 cargo build --release --locked                            # 根 crate，内嵌 web/dist
 cargo test --release --locked                             # Rust 单元 + API 冒烟
-DATA_DIR=./data PORT=3000 ./target/release/eikabill-server
+DATA_DIR=./data PORT=8101 ./target/release/eikabill-server
 ```
 
 - 构建阶段 npm 走 `NPM_REGISTRY`（默认 `https://registry.npmmirror.com`）、cargo 走 `.cargo/config.toml`（rsproxy）。
-- 访问前端：`http://localhost:3000/ebill/`（`/` 与 `/ebill` 自动跳转 `/ebill/`）；健康检查 `GET /api/health`。
+- 访问前端：`http://localhost:8101/ebill/`（`/` 与 `/ebill` 自动跳转 `/ebill/`）；健康检查 `GET /api/health`。
 - 容器默认 uid 10001 运行；绑定挂载已有 `data/` 时需 `--user "$(id -u):$(id -g)"` 或 `chown -R 10001:10001`，否则无法写库与附件。
 - 2026-12-28 该三阶段 Dockerfile 已在 evo 上实跑通过（node 24 构建前端 → rust 1.93 编译 → debian runtime）；随后统一改为第 3 节的轻量镜像方式，部署目录中的源码已清理。
 - 本机 macOS 无 Docker，未在本机验证标准 Dockerfile 构建。
@@ -143,7 +143,7 @@ DATA_DIR=./data PORT=3000 ./target/release/eikabill-server
 - 接口回归脚本（需隔离数据副本，切勿指向真实库）：
 
 ```bash
-cd web && TEST_DB=<隔离副本>/eika-bill.db BASE=http://127.0.0.1:3000 npm run test:parity   # 106 项断言
+cd web && TEST_DB=<隔离副本>/eika-bill.db BASE=http://127.0.0.1:8101 npm run test:parity   # 106 项断言
 # 脚本默认按 BASE_PATH=/ebill 访问 /ebill/api；若服务以 BASE_PATH=/ 启动，追加 BASE_PATH=/ 环境变量
 ```
 

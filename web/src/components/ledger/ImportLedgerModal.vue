@@ -483,10 +483,10 @@ const metricCells = computed(() => {
     @update:show="(v: boolean) => emit('update:show', v)"
   >
     <!-- 配置区：固定 2×2 网格，切换模式时仅禁用对应控件，不改变高度 -->
-    <div class="import-config">
-      <div class="import-config-cell">
-        <span class="import-config-label">{{ t('ledgers.importFile') }}</span>
-        <div class="import-file-line">
+    <n-el class="import-config">
+      <n-el class="import-config-cell">
+        <n-el tag="span" class="import-config-label">{{ t('ledgers.importFile') }}</n-el>
+        <n-el class="import-file-line">
           <n-upload
             :default-upload="false"
             :show-file-list="false"
@@ -500,11 +500,11 @@ const metricCells = computed(() => {
           <n-tag v-if="basicPreview" size="small" :bordered="false" type="success">
             {{ basicPreview.ledgerName }}
           </n-tag>
-        </div>
-      </div>
+        </n-el>
+      </n-el>
 
-      <div class="import-config-cell">
-        <span class="import-config-label">{{ t('ledgers.importMode') }}</span>
+      <n-el class="import-config-cell">
+        <n-el tag="span" class="import-config-label">{{ t('ledgers.importMode') }}</n-el>
         <n-radio-group
           :value="mode"
           size="small"
@@ -515,10 +515,10 @@ const metricCells = computed(() => {
           <n-radio-button value="replace">{{ t('ledgers.importModeReplace') }}</n-radio-button>
           <n-radio-button value="merge">{{ t('ledgers.importModeMerge') }}</n-radio-button>
         </n-radio-group>
-      </div>
+      </n-el>
 
-      <div class="import-config-cell">
-        <span class="import-config-label">{{ t('ledgers.importTarget') }}</span>
+      <n-el class="import-config-cell">
+        <n-el tag="span" class="import-config-label">{{ t('ledgers.importTarget') }}</n-el>
         <n-select
           v-model:value="targetLedgerId"
           size="small"
@@ -527,10 +527,10 @@ const metricCells = computed(() => {
           :placeholder="t('ledgers.importSelectTarget')"
           @update:value="loadPlan"
         />
-      </div>
+      </n-el>
 
-      <div class="import-config-cell">
-        <span class="import-config-label">{{ t('ledgers.importBind') }}</span>
+      <n-el class="import-config-cell">
+        <n-el tag="span" class="import-config-label">{{ t('ledgers.importBind') }}</n-el>
         <n-select
           v-model:value="bindMemberId"
           size="small"
@@ -539,13 +539,13 @@ const metricCells = computed(() => {
           :placeholder="t('ledgers.importSelectBind')"
           @update:value="loadPlan"
         />
-      </div>
-    </div>
+      </n-el>
+    </n-el>
 
     <n-alert v-if="parseError" type="error" :bordered="false" class="import-alert">{{ parseError }}</n-alert>
 
     <!-- 主体 -->
-    <div class="import-body">
+    <n-el class="import-body">
       <!-- 未选择文件：整块拖拽上传 -->
       <n-upload
         v-if="!file"
@@ -556,46 +556,46 @@ const metricCells = computed(() => {
         @update:file-list="onFileUpdate"
       >
         <n-upload-dragger class="import-drop-uploader-inner">
-          <div class="import-drop-icon">↥</div>
-          <div class="import-drop-title">{{ t('ledgers.importDropHint') }}</div>
-          <div class="import-drop-sub">{{ t('ledgers.importEmptyHint') }}</div>
+          <n-el class="import-drop-icon">↥</n-el>
+          <n-el class="import-drop-title">{{ t('ledgers.importDropHint') }}</n-el>
+          <n-el class="import-drop-sub">{{ t('ledgers.importEmptyHint') }}</n-el>
         </n-upload-dragger>
       </n-upload>
 
-      <div v-else-if="parseError" class="import-loading">
+      <n-el v-else-if="parseError" class="import-loading">
         <n-empty :description="t('ledgers.importInvalidFile')" />
-      </div>
+      </n-el>
 
-      <div v-else-if="!canPreview" class="import-loading">
+      <n-el v-else-if="!canPreview" class="import-loading">
         <n-empty :description="t('ledgers.importNeedScope')" />
-      </div>
+      </n-el>
 
-      <div v-else-if="!plan" class="import-loading">
+      <n-el v-else-if="!plan" class="import-loading">
         <n-spin :show="loadingPlan">
           <n-empty :description="t('ledgers.importLoadingPlan')" />
         </n-spin>
-      </div>
+      </n-el>
 
       <template v-else>
         <!-- 覆盖前/后指标条 -->
-        <div class="import-metrics">
-          <div
+        <n-el class="import-metrics">
+          <n-el
             v-for="cell in metricCells"
             :key="cell.key"
             class="import-metric-cell"
             :class="{ 'has-delta': cell.hasDelta }"
           >
-            <span class="import-metric-label">
+            <n-el tag="span" class="import-metric-label">
               {{ cell.label }}
-              <em v-if="cell.hasDelta" class="import-metric-delta" :class="cell.deltaClass">{{ cell.delta }}</em>
-            </span>
-            <div class="import-metric-values">
-              <span class="import-metric-before">{{ cell.before }}</span>
-              <span class="import-metric-arrow">→</span>
-              <strong class="import-metric-after">{{ cell.after }}</strong>
-            </div>
-          </div>
-        </div>
+              <n-el tag="em" v-if="cell.hasDelta" class="import-metric-delta" :class="cell.deltaClass">{{ cell.delta }}</n-el>
+            </n-el>
+            <n-el class="import-metric-values">
+              <n-el tag="span" class="import-metric-before">{{ cell.before }}</n-el>
+              <n-el tag="span" class="import-metric-arrow">→</n-el>
+              <n-el tag="strong" class="import-metric-after">{{ cell.after }}</n-el>
+            </n-el>
+          </n-el>
+        </n-el>
 
         <n-alert
           v-for="(w, idx) in plan.warnings"
@@ -607,17 +607,19 @@ const metricCells = computed(() => {
           {{ warningText(w) }}
         </n-alert>
 
-        <div class="import-workspace">
-          <div class="import-sidebar">
-            <button
+        <n-el class="import-workspace">
+          <n-el class="import-sidebar">
+            <n-button
               v-for="section in SECTIONS"
               :key="section"
-              type="button"
+              quaternary
+              :bordered="false"
+              block
               class="import-section-item"
               :class="{ 'is-active': activeSection === section }"
               @click="activeSection = section"
             >
-              <span class="import-section-name">{{ labelOf(section) }}</span>
+              <n-el tag="span" class="import-section-name">{{ labelOf(section) }}</n-el>
               <n-tag
                 size="tiny"
                 :bordered="false"
@@ -625,11 +627,11 @@ const metricCells = computed(() => {
               >
                 {{ sectionStatusCounts(section).total }}
               </n-tag>
-            </button>
-          </div>
+            </n-button>
+          </n-el>
 
-          <div class="import-content">
-            <div class="import-toolbar">
+          <n-el class="import-content">
+            <n-el class="import-toolbar">
               <n-space :size="6">
                 <n-button size="tiny" secondary @click="applyAll('take')">{{ t('ledgers.importTakeAll') }}</n-button>
                 <n-button v-if="!isNew" size="tiny" @click="applyAll('drop')">{{ t('ledgers.importDropAll') }}</n-button>
@@ -655,26 +657,26 @@ const metricCells = computed(() => {
                   ]"
                 />
               </n-space>
-            </div>
+            </n-el>
 
             <n-scrollbar class="import-list">
-              <div v-if="visibleRows.length === 0" class="import-list-empty">
+              <n-el v-if="visibleRows.length === 0" class="import-list-empty">
                 <n-empty :description="t('ledgers.importNoItems')" size="small" />
-              </div>
-              <div
+              </n-el>
+              <n-el
                 v-for="row in visibleRows"
                 :key="row.key"
                 class="import-row"
                 :class="row.classes"
               >
-                <div class="import-row-head">
-                  <div class="import-row-title">
+                <n-el class="import-row-head">
+                  <n-el class="import-row-title">
                     <n-tag size="small" :bordered="false" :type="row.statusType">{{ row.statusLabel }}</n-tag>
-                    <strong class="import-row-main-title" :title="row.headline.main">{{ row.headline.main }}</strong>
-                    <span v-if="row.headline.meta.length" class="import-row-meta">
+                    <n-el tag="strong" class="import-row-main-title" :title="row.headline.main">{{ row.headline.main }}</n-el>
+                    <n-el tag="span" v-if="row.headline.meta.length" class="import-row-meta">
                       {{ row.headline.meta.join(' · ') }}
-                    </span>
-                  </div>
+                    </n-el>
+                  </n-el>
                   <n-radio-group
                     class="import-row-decision"
                     :value="row.decision"
@@ -686,24 +688,24 @@ const metricCells = computed(() => {
                       {{ opt.label }}
                     </n-radio-button>
                   </n-radio-group>
-                </div>
-                <div v-if="row.headline.note" class="import-row-note" :title="row.headline.note">
+                </n-el>
+                <n-el v-if="row.headline.note" class="import-row-note" :title="row.headline.note">
                   {{ row.headline.note }}
-                </div>
-                <div v-if="row.diffs.length" class="import-row-diffs">
-                  <div v-for="d in row.diffs" :key="d.field" class="import-diff-line">
-                    <span class="import-diff-label">{{ d.label }}</span>
-                    <span class="import-diff-before">{{ d.before }}</span>
-                    <span class="import-diff-arrow">→</span>
-                    <span class="import-diff-after">{{ d.after }}</span>
-                  </div>
-                </div>
-              </div>
+                </n-el>
+                <n-el v-if="row.diffs.length" class="import-row-diffs">
+                  <n-el v-for="d in row.diffs" :key="d.field" class="import-diff-line">
+                    <n-el tag="span" class="import-diff-label">{{ d.label }}</n-el>
+                    <n-el tag="span" class="import-diff-before">{{ d.before }}</n-el>
+                    <n-el tag="span" class="import-diff-arrow">→</n-el>
+                    <n-el tag="span" class="import-diff-after">{{ d.after }}</n-el>
+                  </n-el>
+                </n-el>
+              </n-el>
             </n-scrollbar>
-          </div>
-        </div>
+          </n-el>
+        </n-el>
       </template>
-    </div>
+    </n-el>
 
     <template #footer>
       <n-space justify="space-between" align="center">

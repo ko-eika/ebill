@@ -33,7 +33,6 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 
 pub fn normalize_key(value: &str) -> String {
     value
-        .trim()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

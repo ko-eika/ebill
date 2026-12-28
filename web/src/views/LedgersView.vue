@@ -109,21 +109,21 @@ function onSaved(ledger: Ledger) {
 </script>
 
 <template>
-  <div class="ledgers-page">
-    <header class="page-head">
-      <div class="head-copy">
-        <h2>{{ t('ledgers.title') }}</h2>
-        <p class="subtitle">{{ t('ledgers.subtitle') }}</p>
-      </div>
+  <n-el class="ledgers-page">
+    <n-el tag="header" class="page-head">
+      <n-el class="head-copy">
+        <n-el tag="h2">{{ t('ledgers.title') }}</n-el>
+        <n-el tag="p" class="subtitle">{{ t('ledgers.subtitle') }}</n-el>
+      </n-el>
       <n-button secondary @click="showImport = true">
         <template #icon><UploadIcon :size="16" /></template>
         {{ t('ledgers.importEbill') }}
       </n-button>
-    </header>
+    </n-el>
 
     <n-alert v-if="store.loadError" type="error" :bordered="false">
       <n-flex justify="space-between" align="center">
-        <span>{{ store.loadError }}</span>
+        <n-el tag="span">{{ store.loadError }}</n-el>
         <n-button text type="error" @click="store.reload()">{{
           t('common.retry')
         }}</n-button>
@@ -131,7 +131,7 @@ function onSaved(ledger: Ledger) {
     </n-alert>
 
     <n-spin :show="store.loading">
-      <section class="ledger-grid">
+      <n-el tag="section" class="ledger-grid">
         <n-card
           v-for="ledger in ledgers"
           :key="ledger.id"
@@ -254,12 +254,12 @@ function onSaved(ledger: Ledger) {
             {{ t('ledgers.emptyHint') }}
           </n-el>
         </n-card>
-      </section>
+      </n-el>
     </n-spin>
 
     <LedgerFormModal v-model:show="showForm" :ledger="editing" @saved="onSaved" />
     <ImportLedgerModal v-model:show="showImport" />
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

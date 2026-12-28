@@ -664,7 +664,7 @@ async function handleSubmit() {
       </n-form-item>
 
       <!-- 金额 | 日期 -->
-      <div class="form-grid cols-2">
+      <n-el class="form-grid cols-2">
         <n-form-item :label="t('bills.amount')" path="amount">
           <n-input-number
             v-model:value="form.amount"
@@ -689,7 +689,7 @@ async function handleSubmit() {
             :placeholder="t('bills.reqDate')"
           />
         </n-form-item>
-      </div>
+      </n-el>
 
       <!-- 付款明细：金额、比例、分类、付款人（可空=未付款）、付款日期 -->
       <n-form-item path="payments" :show-label="false">
@@ -717,12 +717,12 @@ async function handleSubmit() {
 
           <n-el class="share-editor">
             <n-el class="share-head payer-head">
-              <span>{{ t('bills.paymentDetailAmount') }}</span>
-              <span>{{ t('bills.paymentDetailCategory') }}</span>
-              <span>{{ t('bills.paymentDetailPayer') }}</span>
-              <span>{{ t('bills.paymentDetailPaidAt') }}</span>
+              <n-el tag="span">{{ t('bills.paymentDetailAmount') }}</n-el>
+              <n-el tag="span">{{ t('bills.paymentDetailCategory') }}</n-el>
+              <n-el tag="span">{{ t('bills.paymentDetailPayer') }}</n-el>
+              <n-el tag="span">{{ t('bills.paymentDetailPaidAt') }}</n-el>
             </n-el>
-            <div class="share-scroll-wrap">
+            <n-el class="share-scroll-wrap">
               <n-scrollbar style="height: 120px">
                 <n-dynamic-input
                   v-model:value="form.payments"
@@ -735,7 +735,7 @@ async function handleSubmit() {
                     {{ t('bills.addPaymentDetail') }}
                   </template>
                   <template #default="{ value }">
-                    <div class="share-row payer-row">
+                    <n-el class="share-row payer-row">
                       <n-input-number
                         :value="value.amount"
                         class="share-amount-input"
@@ -779,10 +779,10 @@ async function handleSubmit() {
                           (v: string | null) => (value.paidAt = value.memberId ? v || null : null)
                         "
                       />
-                    </div>
+                    </n-el>
                   </template>
                   <template #action="{ index, create, remove }">
-                    <div class="share-actions">
+                    <n-el class="share-actions">
                       <n-button
                         circle
                         size="small"
@@ -803,11 +803,11 @@ async function handleSubmit() {
                       >
                         <template #icon><PlusIcon :size="14" /></template>
                       </n-button>
-                    </div>
+                    </n-el>
                   </template>
                 </n-dynamic-input>
               </n-scrollbar>
-            </div>
+            </n-el>
           </n-el>
 
           <template #footer>
@@ -868,11 +868,11 @@ async function handleSubmit() {
 
           <n-el class="share-editor">
             <n-el class="share-head">
-              <span>{{ t('bills.bearerDetailAmount') }}</span>
-              <span>{{ t('bills.bearerDetailRatio') }}</span>
-              <span>{{ t('bills.bearerDetailMember') }}</span>
+              <n-el tag="span">{{ t('bills.bearerDetailAmount') }}</n-el>
+              <n-el tag="span">{{ t('bills.bearerDetailRatio') }}</n-el>
+              <n-el tag="span">{{ t('bills.bearerDetailMember') }}</n-el>
             </n-el>
-            <div class="share-scroll-wrap">
+            <n-el class="share-scroll-wrap">
               <n-scrollbar style="height: 120px">
                 <n-dynamic-input
                   v-model:value="form.bearers"
@@ -882,7 +882,7 @@ async function handleSubmit() {
                   :on-create="createBearerRow"
                 >
                   <template #default="{ value }">
-                    <div class="share-row">
+                    <n-el class="share-row">
                       <n-input-number
                         :value="value.amount"
                         class="share-amount-input"
@@ -913,10 +913,10 @@ async function handleSubmit() {
                         :options="shareMemberOptions(form.bearers, value.memberId)"
                         @update:value="(id) => changeBearerMember(form.bearers, value, id)"
                       />
-                    </div>
+                    </n-el>
                   </template>
                   <template #action="{ index, create, remove }">
-                    <div class="share-actions">
+                    <n-el class="share-actions">
                       <n-button
                         circle
                         size="small"
@@ -937,11 +937,11 @@ async function handleSubmit() {
                       >
                         <template #icon><PlusIcon :size="14" /></template>
                       </n-button>
-                    </div>
+                    </n-el>
                   </template>
                 </n-dynamic-input>
               </n-scrollbar>
-            </div>
+            </n-el>
           </n-el>
 
           <template #footer>

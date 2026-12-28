@@ -361,8 +361,8 @@ async function handleSubmit() {
       label-placement="top"
       @keydown.enter="handleEnter"
     >
-      <div class="category-identity">
-        <div class="category-mark-col">
+      <n-el class="category-identity">
+        <n-el class="category-mark-col">
           <n-color-picker
             :value="form.color"
             :show-alpha="false"
@@ -370,7 +370,7 @@ async function handleSubmit() {
             @update:value="(value: string | null) => { if (value) form.color = value }"
           >
             <template #trigger="{ value, onClick, ref: triggerRef }">
-              <div
+              <n-el
                 :ref="triggerRef"
                 class="category-head-mark"
                 role="button"
@@ -384,15 +384,15 @@ async function handleSubmit() {
                   :color="value || form.color"
                   :size="64"
                 />
-              </div>
+              </n-el>
             </template>
           </n-color-picker>
-        </div>
+        </n-el>
 
-        <div class="category-identity-fields">
-          <span class="category-icon-name" :title="previewIconLabel()">
+        <n-el class="category-identity-fields">
+          <n-el tag="span" class="category-icon-name" :title="previewIconLabel()">
             {{ previewIconLabel() }}
-          </span>
+          </n-el>
           <n-form-item path="parentId" :show-label="false" class="category-parent-item">
             <n-tree-select
               v-model:value="form.parentId"
@@ -417,12 +417,12 @@ async function handleSubmit() {
               :maxlength="20"
             />
           </n-form-item>
-        </div>
-      </div>
+        </n-el>
+      </n-el>
 
-      <div class="category-icon-panel">
-        <div class="icon-section-head">
-          <span class="section-label">{{ t('categories.icon') }}</span>
+      <n-el class="category-icon-panel">
+        <n-el class="icon-section-head">
+          <n-el tag="span" class="section-label">{{ t('categories.icon') }}</n-el>
           <n-radio-group v-model:value="iconTab" size="small">
             <n-radio-button value="common">
               {{ t('categories.iconTabCommon') }}
@@ -431,7 +431,7 @@ async function handleSubmit() {
               {{ t('categories.iconTabAll') }}
             </n-radio-button>
           </n-radio-group>
-        </div>
+        </n-el>
 
         <n-input
           v-model:value="iconKeyword"
@@ -440,15 +440,15 @@ async function handleSubmit() {
           :placeholder="t('categories.iconSearchPh')"
         />
 
-        <div class="icon-panel-body">
-          <div v-if="iconTab === 'common'" class="icon-grid-wrap">
-            <div
+        <n-el class="icon-panel-body">
+          <n-el v-if="iconTab === 'common'" class="icon-grid-wrap">
+            <n-el
               v-if="filteredCommonChoices.length === 0"
               class="icon-status"
             >
               {{ t('categories.iconSearchEmpty') }}
-            </div>
-            <div v-else class="icon-grid">
+            </n-el>
+            <n-el v-else class="icon-grid">
               <n-tooltip v-for="name in filteredCommonChoices" :key="name">
                 <template #trigger>
                   <n-button
@@ -486,13 +486,13 @@ async function handleSubmit() {
                 </template>
                 {{ iconLabel(name) }}
               </n-tooltip>
-            </div>
-          </div>
+            </n-el>
+          </n-el>
 
           <n-spin v-else :show="iconLoading" size="small">
-            <div v-if="iconLoadError" class="icon-status">
+            <n-el v-if="iconLoadError" class="icon-status">
               {{ t('categories.iconLoadFailed') }}
-            </div>
+            </n-el>
             <n-virtual-list
               v-else-if="iconRows.length > 0"
               :items="iconRows"
@@ -500,7 +500,7 @@ async function handleSubmit() {
               :style="{ height: `${ICON_PANEL_HEIGHT}px` }"
             >
               <template #default="{ item }">
-                <div class="icon-row">
+                <n-el class="icon-row">
                   <n-tooltip v-for="name in item.names" :key="name">
                     <template #trigger>
                       <n-button
@@ -538,21 +538,21 @@ async function handleSubmit() {
                     </template>
                     {{ iconLabel(name) }}
                   </n-tooltip>
-                </div>
+                </n-el>
               </template>
             </n-virtual-list>
-            <div v-else class="icon-status">
+            <n-el v-else class="icon-status">
               {{ t('categories.iconSearchEmpty') }}
-            </div>
+            </n-el>
           </n-spin>
-        </div>
+        </n-el>
 
-        <div class="icon-panel-foot">
-          <span class="icon-count">
+        <n-el class="icon-panel-foot">
+          <n-el tag="span" class="icon-count">
             {{ t('categories.iconCount', { n: currentIconCount }) }}
-          </span>
-        </div>
-      </div>
+          </n-el>
+        </n-el>
+      </n-el>
     </n-form>
 
     <template #footer>

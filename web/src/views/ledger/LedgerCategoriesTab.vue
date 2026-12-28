@@ -156,7 +156,7 @@ function confirmDelete(category: LedgerCategory) {
 </script>
 
 <template>
-  <div v-if="ledger" class="categories-tab">
+  <n-el v-if="ledger" class="categories-tab">
     <n-text depth="3" class="hint">
       {{
         permissions.canManageCategories
@@ -173,7 +173,7 @@ function confirmDelete(category: LedgerCategory) {
       <n-empty :description="t('categories.empty')" />
     </n-card>
 
-    <div v-else class="category-grid">
+    <n-el v-else class="category-grid">
       <n-card
         v-for="root in rootCategories"
         :key="root.id"
@@ -211,7 +211,7 @@ function confirmDelete(category: LedgerCategory) {
           </n-el>
         </template>
 
-        <div class="cat-card-body">
+        <n-el class="cat-card-body">
           <n-scrollbar class="cat-card-scroll" style="height: 100%">
             <n-collapse class="cat-sub-collapse">
               <n-collapse-item
@@ -340,7 +340,7 @@ function confirmDelete(category: LedgerCategory) {
               {{ t('categories.noChildren') }}
             </n-el>
           </n-scrollbar>
-        </div>
+        </n-el>
 
         <template v-if="permissions.canManageCategories" #footer>
           <n-el
@@ -376,7 +376,7 @@ function confirmDelete(category: LedgerCategory) {
           {{ t('categories.addHint') }}
         </n-el>
       </n-card>
-    </div>
+    </n-el>
 
     <CategoryFormModal
       v-model:show="showForm"
@@ -384,7 +384,7 @@ function confirmDelete(category: LedgerCategory) {
       :category="editing"
       :default-parent-id="defaultParentId"
     />
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

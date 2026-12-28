@@ -25,17 +25,17 @@ watch(
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'is-collapsed': app.collapsed }">
-    <aside class="app-sidebar">
+  <n-el class="app-shell" :class="{ 'is-collapsed': app.collapsed }">
+    <n-el tag="aside" class="app-sidebar">
       <app-sidebar
         :collapsed="app.collapsed"
         @toggle="app.setCollapsed(!app.collapsed)"
       />
-    </aside>
+    </n-el>
 
-    <main class="app-main">
+    <n-el tag="main" class="app-main">
       <!-- 移动端顶栏：桌面隐藏（各页面自带页头） -->
-      <header class="mobile-topbar">
+      <n-el tag="header" class="mobile-topbar">
         <n-button
           quaternary
           circle
@@ -46,11 +46,11 @@ watch(
             <MenuIcon :size="18" />
           </template>
         </n-button>
-        <h1>{{ pageTitle }}</h1>
-      </header>
+        <n-el tag="h1">{{ pageTitle }}</n-el>
+      </n-el>
 
       <router-view />
-    </main>
+    </n-el>
 
     <n-drawer v-model:show="drawerOpen" placement="left" :width="288">
       <n-drawer-content
@@ -58,8 +58,8 @@ watch(
         body-content-style="padding: 4px 8px 12px 12px;"
       >
         <template #header>
-          <div class="drawer-brand">
-            <span class="brand-mark" aria-hidden="true">
+          <n-el class="drawer-brand">
+            <n-el tag="span" class="brand-mark" aria-hidden="true">
               <svg
                 viewBox="0 0 64 64"
                 xmlns="http://www.w3.org/2000/svg"
@@ -72,14 +72,14 @@ watch(
                   stroke-linecap="round"
                 />
               </svg>
-            </span>
-            <span>{{ t('title.fallback') }}</span>
-          </div>
+            </n-el>
+            <n-el tag="span">{{ t('title.fallback') }}</n-el>
+          </n-el>
         </template>
         <app-sidebar :show-brand="false" :show-toggle="false" />
       </n-drawer-content>
     </n-drawer>
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

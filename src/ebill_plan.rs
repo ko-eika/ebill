@@ -174,7 +174,9 @@ fn settlement_key(s: &EbillSettlement, names: &dyn Fn(&str) -> String) -> String
     )
 }
 
-fn category_path(id: &str, lookup: &dyn Fn(&str) -> Option<(String, Option<String>)>) -> String {
+type CategoryLookup<'a> = &'a dyn Fn(&str) -> Option<(String, Option<String>)>;
+
+fn category_path(id: &str, lookup: CategoryLookup<'_>) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut cursor: Option<String> = Some(id.to_string());
     let mut seen: HashSet<String> = HashSet::new();
@@ -250,8 +252,16 @@ fn settlement_summary(
 }
 
 fn count_from_ledger(ledger: &LedgerJson) -> EntityCount {
-    let attachments: i64 = ledger.bills.iter().map(|b| b.attachments.len() as i64).sum::<i64>()
-        + ledger.settlements.iter().map(|s| s.attachments.len() as i64).sum::<i64>();
+    let attachments: i64 = ledger
+        .bills
+        .iter()
+        .map(|b| b.attachments.len() as i64)
+        .sum::<i64>()
+        + ledger
+            .settlements
+            .iter()
+            .map(|s| s.attachments.len() as i64)
+            .sum::<i64>();
     EntityCount {
         bills: ledger.bills.len() as i64,
         settlements: ledger.settlements.len() as i64,
@@ -311,12 +321,15 @@ fn convert_settlement_json(s: &SettlementJson) -> EbillSettlement {
     }
 }
 
-
 pub fn build_import_plan(input: PlanInput) -> ImportPlan {
     let data = &input.parsed.data;
     let override_dec = input.decisions;
     let is_new = input.mode == "new" || input.target_ledger.is_none();
-    let existing_only_suggested = if input.mode == "replace" { "drop" } else { "keep" };
+    let existing_only_suggested = if input.mode == "replace" {
+        "drop"
+    } else {
+        "keep"
+    };
 
     let target_members: &[MemberJson] = input
         .target_ledger
@@ -327,7 +340,12 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
             .iter()
             .find(|m| m.id == id)
             .map(|m| m.name.clone())
-            .or_else(|| data.members.iter().find(|m| m.id == id).map(|m| m.name.clone()))
+            .or_else(|| {
+                data.members
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map(|m| m.name.clone())
+            })
             .unwrap_or_default()
     };
     let incoming_member_names = |id: &str| -> String {
@@ -419,8 +437,8 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
         let key = bill_key(incoming);
         let existing = existing_bill_by_key.get(&key);
         let in_summary = bill_summary(incoming, &incoming_member_names, &incoming_attachment_names);
-        let ex_summary = existing
-            .map(|e| bill_summary(e, &member_names, &existing_attachment_names));
+        let ex_summary =
+            existing.map(|e| bill_summary(e, &member_names, &existing_attachment_names));
         let same = diff_fields_of(ex_summary.as_ref(), Some(&in_summary)).is_empty();
         let suggested = if is_new {
             "take"
@@ -476,8 +494,10 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
     for (i, incoming) in data.settlements.iter().enumerate() {
         let key = settlement_key(incoming, &incoming_member_names);
         let existing = existing_settlement_by_key.get(&key);
-        let in_summary = settlement_summary(incoming, &incoming_member_names, &incoming_attachment_names);
-        let ex_summary = existing.map(|e| settlement_summary(e, &member_names, &existing_attachment_names));
+        let in_summary =
+            settlement_summary(incoming, &incoming_member_names, &incoming_attachment_names);
+        let ex_summary =
+            existing.map(|e| settlement_summary(e, &member_names, &existing_attachment_names));
         let same = diff_fields_of(ex_summary.as_ref(), Some(&in_summary)).is_empty();
         let suggested = if is_new {
             "take"
@@ -508,7 +528,8 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
                     continue;
                 }
                 let converted = convert_settlement_json(s);
-                let summary = settlement_summary(&converted, &member_names, &existing_attachment_names);
+                let summary =
+                    settlement_summary(&converted, &member_names, &existing_attachment_names);
                 settlement_items.push(make_item(
                     "settlements",
                     format!("existing:{}", s.id),
@@ -621,9 +642,8 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
         if let Some(e) = existing {
             matched_categories.insert(e.id.clone());
         }
-        let ex_summary = existing.map(|e| {
-            json!({ "id": e.id, "name": e.name, "color": e.color, "icon": e.icon })
-        });
+        let ex_summary = existing
+            .map(|e| json!({ "id": e.id, "name": e.name, "color": e.color, "icon": e.icon }));
         let in_summary = json!({
             "id": c.id,
             "name": c.name,
@@ -726,9 +746,8 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
         if let Some(e) = existing {
             matched_attachments.insert(e.id.clone());
         }
-        let ex_summary = existing.map(|e| {
-            json!({ "id": e.id, "name": e.name, "size": e.size, "sha256": e.sha256 })
-        });
+        let ex_summary = existing
+            .map(|e| json!({ "id": e.id, "name": e.name, "size": e.size, "sha256": e.sha256 }));
         let in_summary = json!({
             "id": a.id,
             "name": a.name,
@@ -775,13 +794,38 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
         if d == "drop" {
             continue;
         }
-        let ex_id = item.existing.as_ref().and_then(|v| v.get("id")).and_then(|v| v.as_str()).map(|s| s.to_string());
-        let inc_id = item.incoming.as_ref().and_then(|v| v.get("id")).and_then(|v| v.as_str()).map(|s| s.to_string());
-        let ex_amount = item.existing.as_ref().and_then(|v| v.get("amount")).and_then(|v| v.as_f64());
-        let inc_amount = item.incoming.as_ref().and_then(|v| v.get("amount")).and_then(|v| v.as_f64());
+        let ex_id = item
+            .existing
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let inc_id = item
+            .incoming
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let ex_amount = item
+            .existing
+            .as_ref()
+            .and_then(|v| v.get("amount"))
+            .and_then(|v| v.as_f64());
+        let inc_amount = item
+            .incoming
+            .as_ref()
+            .and_then(|v| v.get("amount"))
+            .and_then(|v| v.as_f64());
         if let (Some(eid), Some(inc)) = (&ex_id, inc_amount) {
             if item.incoming.is_some() {
-                bill_by_id.insert(eid.clone(), if d == "take" { inc } else { ex_amount.unwrap_or(inc) });
+                bill_by_id.insert(
+                    eid.clone(),
+                    if d == "take" {
+                        inc
+                    } else {
+                        ex_amount.unwrap_or(inc)
+                    },
+                );
                 continue;
             }
         }
@@ -795,11 +839,20 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
     }
     let mut after = EntityCount {
         bills: bill_by_id.len() as i64,
-        settlements: settlement_items.iter().filter(|i| i.decision != "drop").count() as i64,
+        settlements: settlement_items
+            .iter()
+            .filter(|i| i.decision != "drop")
+            .count() as i64,
         members: member_items.iter().filter(|i| i.decision != "drop").count() as i64,
-        categories: category_items.iter().filter(|i| i.decision != "drop").count() as i64,
+        categories: category_items
+            .iter()
+            .filter(|i| i.decision != "drop")
+            .count() as i64,
         attachment_folders: folder_items.iter().filter(|i| i.decision != "drop").count() as i64,
-        attachments: attachment_items.iter().filter(|i| i.decision != "drop").count() as i64,
+        attachments: attachment_items
+            .iter()
+            .filter(|i| i.decision != "drop")
+            .count() as i64,
         total_amount_cents: bill_by_id.values().map(|a| to_cents(*a)).sum(),
     };
     let delta = EntityCount {
@@ -814,9 +867,13 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
     let _ = &mut after;
 
     let mut warnings: Vec<String> = Vec::new();
-    let bind_item = member_items
-        .iter()
-        .find(|i| i.incoming.as_ref().and_then(|v| v.get("id")).and_then(|v| v.as_str()) == Some(input.bind_member_id.as_str()));
+    let bind_item = member_items.iter().find(|i| {
+        i.incoming
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_str())
+            == Some(input.bind_member_id.as_str())
+    });
     if bind_item.is_none() || bind_item.map(|i| i.decision == "drop").unwrap_or(false) {
         warnings.push("bind_member_dropped".to_string());
     }
@@ -845,7 +902,11 @@ pub fn build_import_plan(input: PlanInput) -> ImportPlan {
             })
             .collect(),
         target_ledgers: input.target_ledgers,
-        totals: PlanTotals { before, after, delta },
+        totals: PlanTotals {
+            before,
+            after,
+            delta,
+        },
         sections: PlanSections {
             bills: bills_items,
             settlements: settlement_items,

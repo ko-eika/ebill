@@ -342,7 +342,7 @@ function confirmDelete(bill: Bill) {
 </script>
 
 <template>
-  <div v-if="ledger" class="bills-tab">
+  <n-el v-if="ledger" class="bills-tab">
     <!-- 统计信息（原独立统计页签内容，放在账目列表上方） -->
     <LedgerStatsPanel :ledger="ledger" />
 
@@ -390,7 +390,7 @@ function confirmDelete(bill: Bill) {
       class="timeline-card"
       content-style="padding: 0;"
     >
-      <div class="timeline-scroll">
+      <n-el class="timeline-scroll">
       <n-text
         v-if="hasFilter && filteredBills.length === 0"
         depth="3"
@@ -594,7 +594,7 @@ function confirmDelete(bill: Bill) {
           </n-flex>
         </n-timeline-item>
       </n-timeline>
-      </div>
+      </n-el>
     </n-card>
 
     <BillFormModal
@@ -606,7 +606,7 @@ function confirmDelete(bill: Bill) {
       v-model:show="previewVisible"
       :attachment="previewAttachment"
     />
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

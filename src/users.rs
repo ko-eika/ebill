@@ -59,7 +59,11 @@ pub async fn directory(
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(crate::auth::json_response(200, &json!({ "users": rows }), None))
+    Ok(crate::auth::json_response(
+        200,
+        &json!({ "users": rows }),
+        None,
+    ))
 }
 
 pub async fn list_users(
@@ -75,7 +79,11 @@ pub async fn list_users(
         .iter()
         .map(|u| u.to_public())
         .collect();
-    Ok(crate::auth::json_response(200, &json!({ "users": rows }), None))
+    Ok(crate::auth::json_response(
+        200,
+        &json!({ "users": rows }),
+        None,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -151,10 +159,18 @@ pub async fn update_user(
     let target = get_user_row(&conn, &id)?;
 
     if id == self_user.id && input.is_active == Some(false) {
-        return Err(ApiError::new(400, "CANNOT_DISABLE_SELF", "不能停用当前登录账号"));
+        return Err(ApiError::new(
+            400,
+            "CANNOT_DISABLE_SELF",
+            "不能停用当前登录账号",
+        ));
     }
     if id == self_user.id && input.role.as_deref().map(|r| r != "admin").unwrap_or(false) {
-        return Err(ApiError::new(400, "CANNOT_DEMOTE_SELF", "不能取消自己的管理员角色"));
+        return Err(ApiError::new(
+            400,
+            "CANNOT_DEMOTE_SELF",
+            "不能取消自己的管理员角色",
+        ));
     }
     if let Some(role) = &input.role {
         validate_role(role, "role")?;
@@ -167,7 +183,11 @@ pub async fn update_user(
         && target.is_active == 1
         && (input.role.as_deref() == Some("user") || input.is_active == Some(false));
     if removing_active_admin && count_active_admins(&conn)? <= 1 {
-        return Err(ApiError::new(400, "LAST_ADMIN", "至少需要保留一名启用状态的管理员"));
+        return Err(ApiError::new(
+            400,
+            "LAST_ADMIN",
+            "至少需要保留一名启用状态的管理员",
+        ));
     }
     let mut fields: Vec<String> = Vec::new();
     if let Some(name) = &display_name {
@@ -226,7 +246,11 @@ pub async fn reset_password(
         params![password_hash, id],
     )?;
     conn.execute("DELETE FROM sessions WHERE user_id = ?1", params![id])?;
-    Ok(crate::auth::json_response(200, &json!({ "ok": true }), None))
+    Ok(crate::auth::json_response(
+        200,
+        &json!({ "ok": true }),
+        None,
+    ))
 }
 
 pub async fn delete_user(
@@ -237,12 +261,20 @@ pub async fn delete_user(
     let self_user = auth.require_admin()?;
     let id = validate_id(&id, "id")?;
     if id == self_user.id {
-        return Err(ApiError::new(400, "CANNOT_DELETE_SELF", "不能删除当前登录账号"));
+        return Err(ApiError::new(
+            400,
+            "CANNOT_DELETE_SELF",
+            "不能删除当前登录账号",
+        ));
     }
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     get_user_row(&conn, &id)?;
     conn.execute("DELETE FROM users WHERE id = ?1", params![id])?;
-    Ok(crate::auth::json_response(200, &json!({ "ok": true }), None))
+    Ok(crate::auth::json_response(
+        200,
+        &json!({ "ok": true }),
+        None,
+    ))
 }
 
 #[allow(dead_code)]

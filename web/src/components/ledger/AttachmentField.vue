@@ -61,8 +61,8 @@ function openPreview(attachment: BillAttachment) {
 </script>
 
 <template>
-  <div class="attachment-field">
-    <div class="attachment-grid">
+  <n-el class="attachment-field">
+    <n-el class="attachment-grid">
       <n-el
         v-for="attachment in localValue"
         :key="attachment.id"
@@ -128,7 +128,7 @@ function openPreview(attachment: BillAttachment) {
           </n-el>
         </n-el>
       </n-el>
-    </div>
+    </n-el>
 
     <AttachmentPickerModal
       v-model:show="pickerVisible"
@@ -141,7 +141,7 @@ function openPreview(attachment: BillAttachment) {
       v-model:show="previewVisible"
       :attachment="previewAttachment"
     />
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

@@ -15,7 +15,12 @@ use crate::state::AppState;
 use crate::util::{allocate_cents, now_ms, parse_json_array, to_cents};
 use crate::validation::*;
 
-fn ledger_response(conn: &Connection, ledger_id: &str, base_path: &str, status: u16) -> ApiResult<Response> {
+fn ledger_response(
+    conn: &Connection,
+    ledger_id: &str,
+    base_path: &str,
+    status: u16,
+) -> ApiResult<Response> {
     let ledger = build_ledger_json(conn, ledger_id, base_path)?;
     Ok(json_response(status, &json!({ "ledger": ledger }), None))
 }
@@ -25,11 +30,17 @@ fn get_active_user(conn: &Connection, user_id: &str) -> ApiResult<(String, Strin
         .query_row(
             "SELECT id, display_name, is_active FROM users WHERE id = ?1",
             params![user_id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
         )
         .optional()?;
     match row {
-        Some((id, display_name, active)) if active == 1 => Ok((id, display_name)),
+        Some((id, display_name, 1)) => Ok((id, display_name)),
         _ => Err(ApiError::new(400, "USER_NOT_FOUND", "用户不存在或已停用")),
     }
 }
@@ -151,7 +162,8 @@ pub async fn list_ledgers(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let ids: Vec<String> = if user.role == "admin" {
-        let mut stmt = conn.prepare("SELECT id FROM ledgers ORDER BY updated_at DESC, rowid DESC")?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM ledgers ORDER BY updated_at DESC, rowid DESC")?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -183,7 +195,14 @@ pub async fn create_ledger(
     let user = auth.require()?;
     let input: LedgerCreateReq = parse_json(&body)?;
     let name = trim_required(&input.name, "name", "请输入账本名称")?;
-    check_len(&name, "name", 1, 30, "请输入账本名称", "账本名称最多 30 个字符")?;
+    check_len(
+        &name,
+        "name",
+        1,
+        30,
+        "请输入账本名称",
+        "账本名称最多 30 个字符",
+    )?;
     let description = match input.description {
         Some(d) => {
             let v = d.trim().to_string();
@@ -203,7 +222,14 @@ pub async fn create_ledger(
         }
         for c in cats {
             let cname = trim_required(&c.name, "defaultCategories.name", "请输入分类名称")?;
-            check_len(&cname, "defaultCategories.name", 1, 20, "请输入分类名称", "分类名称最多 20 个字符")?;
+            check_len(
+                &cname,
+                "defaultCategories.name",
+                1,
+                20,
+                "请输入分类名称",
+                "分类名称最多 20 个字符",
+            )?;
             let ccolor = validate_color(&c.color, "defaultCategories.color", "颜色不能为空")?;
             let cicon = c.icon.unwrap_or_default().trim().to_string();
             if cicon.chars().count() > 32 {
@@ -215,7 +241,11 @@ pub async fn create_ledger(
     let now = now_ms();
     let ledger_id = state.next_id()?;
     let mut category_ids = Vec::new();
-    for _ in 0..((if custom_categories.is_empty() { 4 } else { custom_categories.len() })) {
+    for _ in 0..(if custom_categories.is_empty() {
+        4
+    } else {
+        custom_categories.len()
+    }) {
         category_ids.push(state.next_id()?);
     }
     let owner_member_id = state.next_id()?;
@@ -223,7 +253,8 @@ pub async fn create_ledger(
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT COUNT(*) FROM ledgers", [], |r| r.get(0))?
     };
-    let color = color_input.unwrap_or_else(|| LEDGER_COLORS[(count as usize) % LEDGER_COLORS.len()].to_string());
+    let color = color_input
+        .unwrap_or_else(|| LEDGER_COLORS[(count as usize) % LEDGER_COLORS.len()].to_string());
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
@@ -280,7 +311,14 @@ pub async fn update_ledger(
     assert_permission(access.can_write, "当前权限不足，无法编辑账本信息")?;
     let input: LedgerUpdateReq = parse_json(&body)?;
     let name = trim_required(&input.name, "name", "请输入账本名称")?;
-    check_len(&name, "name", 1, 30, "请输入账本名称", "账本名称最多 30 个字符")?;
+    check_len(
+        &name,
+        "name",
+        1,
+        30,
+        "请输入账本名称",
+        "账本名称最多 30 个字符",
+    )?;
     let description = match input.description {
         Some(d) => {
             let v = d.trim().to_string();
@@ -309,15 +347,30 @@ pub async fn delete_ledger(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_delete_ledger, "只有账本所有者或系统管理员可以删除账本")?;
+    assert_permission(
+        access.can_delete_ledger,
+        "只有账本所有者或系统管理员可以删除账本",
+    )?;
     let ledger_id = access.ledger.id;
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
         conn.execute("DELETE FROM bills WHERE ledger_id = ?1", params![ledger_id])?;
-        conn.execute("DELETE FROM settlements WHERE ledger_id = ?1", params![ledger_id])?;
-        conn.execute("UPDATE ledger_categories SET parent_id = NULL WHERE ledger_id = ?1", params![ledger_id])?;
-        conn.execute("DELETE FROM ledger_categories WHERE ledger_id = ?1", params![ledger_id])?;
-        conn.execute("DELETE FROM ledger_members WHERE ledger_id = ?1", params![ledger_id])?;
+        conn.execute(
+            "DELETE FROM settlements WHERE ledger_id = ?1",
+            params![ledger_id],
+        )?;
+        conn.execute(
+            "UPDATE ledger_categories SET parent_id = NULL WHERE ledger_id = ?1",
+            params![ledger_id],
+        )?;
+        conn.execute(
+            "DELETE FROM ledger_categories WHERE ledger_id = ?1",
+            params![ledger_id],
+        )?;
+        conn.execute(
+            "DELETE FROM ledger_members WHERE ledger_id = ?1",
+            params![ledger_id],
+        )?;
         conn.execute("DELETE FROM ledgers WHERE id = ?1", params![ledger_id])?;
         Ok(())
     })();
@@ -344,14 +397,26 @@ pub async fn add_member(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_manage_members, "只有账本所有者或系统管理员可以管理成员")?;
+    assert_permission(
+        access.can_manage_members,
+        "只有账本所有者或系统管理员可以管理成员",
+    )?;
     let input: MemberCreateReq = parse_json(&body)?;
     let ledger_id = access.ledger.id.clone();
     let mut bound_user: Option<(String, String)> = None;
-    if let Some(uid) = input.user_id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    if let Some(uid) = input
+        .user_id
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
         let target = get_active_user(&conn, uid)?;
         if find_member_by_user_id(&conn, &ledger_id, &target.0)?.is_some() {
-            return Err(ApiError::new(409, "USER_ALREADY_MEMBER", "该用户已绑定为账本成员"));
+            return Err(ApiError::new(
+                409,
+                "USER_ALREADY_MEMBER",
+                "该用户已绑定为账本成员",
+            ));
         }
         bound_user = Some(target);
     }
@@ -373,7 +438,11 @@ pub async fn add_member(
         Some(p) => validate_permission(&p, "permission")?,
         None => "write".to_string(),
     };
-    let permission = if bound_user.is_some() { requested_permission } else { "write".to_string() };
+    let permission = if bound_user.is_some() {
+        requested_permission
+    } else {
+        "write".to_string()
+    };
     let member_id = state.next_id()?;
     let now = now_ms();
     let bound_id = bound_user.as_ref().map(|u| u.0.clone());
@@ -408,7 +477,10 @@ pub async fn update_member(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_manage_members, "只有账本所有者或系统管理员可以管理成员")?;
+    assert_permission(
+        access.can_manage_members,
+        "只有账本所有者或系统管理员可以管理成员",
+    )?;
     let ledger_id = access.ledger.id.clone();
     let input: MemberUpdateReq = parse_json(&body)?;
     let member = get_member_row(&conn, &ledger_id, &member_id)?;
@@ -420,7 +492,10 @@ pub async fn update_member(
         if name.chars().count() > 20 {
             return Err(ApiError::validation("name", "成员名称最多 20 个字符"));
         }
-        conn.execute("UPDATE ledger_members SET name = ?1 WHERE id = ?2", params![name, member.id])?;
+        conn.execute(
+            "UPDATE ledger_members SET name = ?1 WHERE id = ?2",
+            params![name, member.id],
+        )?;
         touch_ledger(&conn, &ledger_id, now_ms())?;
         return ledger_response(&conn, &ledger_id, &state.base_path, 200);
     }
@@ -444,7 +519,11 @@ pub async fn update_member(
             let target = get_active_user(&conn, uid)?;
             if let Some(existing) = find_member_by_user_id(&conn, &ledger_id, &target.0)? {
                 if existing.id != member.id {
-                    return Err(ApiError::new(409, "USER_ALREADY_MEMBER", "该用户已绑定为账本成员"));
+                    return Err(ApiError::new(
+                        409,
+                        "USER_ALREADY_MEMBER",
+                        "该用户已绑定为账本成员",
+                    ));
                 }
             }
             next_user_id = Some(target.0);
@@ -489,11 +568,18 @@ pub async fn remove_member(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_manage_members, "只有账本所有者或系统管理员可以管理成员")?;
+    assert_permission(
+        access.can_manage_members,
+        "只有账本所有者或系统管理员可以管理成员",
+    )?;
     let ledger_id = access.ledger.id.clone();
     let member = get_member_row(&conn, &ledger_id, &member_id)?;
     if member.role == "owner" {
-        return Err(ApiError::new(400, "CANNOT_REMOVE_OWNER", "不能移除账本所有者"));
+        return Err(ApiError::new(
+            400,
+            "CANNOT_REMOVE_OWNER",
+            "不能移除账本所有者",
+        ));
     }
     let owner = get_owner_member(&conn, &ledger_id)?;
     let now = now_ms();
@@ -533,7 +619,10 @@ pub async fn remove_member(
             }
             let old_payments: Vec<PaymentDetailStored> = parse_json_array(Some(&bill.payers));
             let mut payments = old_payments.clone();
-            if old_payments.iter().any(|p| p.member_id.as_deref() == Some(member.id.as_str())) {
+            if old_payments
+                .iter()
+                .any(|p| p.member_id.as_deref() == Some(member.id.as_str()))
+            {
                 changed = true;
                 for p in payments.iter_mut() {
                     if p.member_id.as_deref() == Some(member.id.as_str()) {
@@ -555,7 +644,10 @@ pub async fn remove_member(
                 ],
             )?;
         }
-        conn.execute("DELETE FROM ledger_members WHERE id = ?1", params![member.id])?;
+        conn.execute(
+            "DELETE FROM ledger_members WHERE id = ?1",
+            params![member.id],
+        )?;
         touch_ledger(&conn, &ledger_id, now)?;
         Ok(())
     })();
@@ -580,13 +672,20 @@ pub async fn transfer_ownership(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_transfer_ownership, "只有账本所有者或系统管理员可以转让所有权")?;
+    assert_permission(
+        access.can_transfer_ownership,
+        "只有账本所有者或系统管理员可以转让所有权",
+    )?;
     let ledger_id = access.ledger.id.clone();
     let input: TransferOwnershipReq = parse_json(&body)?;
     let target_user = get_active_user(&conn, input.user_id.trim())?;
     let owner = get_owner_member(&conn, &ledger_id)?;
     if owner.user_id.as_deref() == Some(target_user.0.as_str()) {
-        return Err(ApiError::new(400, "ALREADY_OWNER", "该用户已经是账本所有者"));
+        return Err(ApiError::new(
+            400,
+            "ALREADY_OWNER",
+            "该用户已经是账本所有者",
+        ));
     }
     let now = now_ms();
     let target_member = find_member_by_user_id(&conn, &ledger_id, &target_user.0)?;
@@ -659,7 +758,11 @@ fn assert_sibling_name_free(
     };
     if let Some(id) = row {
         if exclude_id.map(|e| e != id).unwrap_or(true) {
-            return Err(ApiError::new(400, "CATEGORY_NAME_EXISTS", "同级下已存在同名分类"));
+            return Err(ApiError::new(
+                400,
+                "CATEGORY_NAME_EXISTS",
+                "同级下已存在同名分类",
+            ));
         }
     }
     Ok(())
@@ -678,13 +781,23 @@ pub async fn add_category(
     let ledger_id = access.ledger.id.clone();
     let input: CategoryCreateReq = parse_json(&body)?;
     let name = trim_required(&input.name, "name", "请输入分类名称")?;
-    check_len(&name, "name", 1, 20, "请输入分类名称", "分类名称最多 20 个字符")?;
+    check_len(
+        &name,
+        "name",
+        1,
+        20,
+        "请输入分类名称",
+        "分类名称最多 20 个字符",
+    )?;
     let color = validate_color(&input.color, "color", "颜色不能为空")?;
     let icon = input.icon.unwrap_or_default().trim().to_string();
     if icon.chars().count() > 32 {
         return Err(ApiError::validation("icon", "图标名过长"));
     }
-    let parent_id = input.parent_id.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let parent_id = input
+        .parent_id
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
     if let Some(pid) = &parent_id {
         get_category_row(&conn, &ledger_id, pid)?;
     }
@@ -725,7 +838,14 @@ pub async fn update_category(
     let ledger_id = access.ledger.id.clone();
     let input: CategoryUpdateReq = parse_json(&body)?;
     let name = trim_required(&input.name, "name", "请输入分类名称")?;
-    check_len(&name, "name", 1, 20, "请输入分类名称", "分类名称最多 20 个字符")?;
+    check_len(
+        &name,
+        "name",
+        1,
+        20,
+        "请输入分类名称",
+        "分类名称最多 20 个字符",
+    )?;
     let color = validate_color(&input.color, "color", "颜色不能为空")?;
     let icon = input.icon.unwrap_or_default().trim().to_string();
     if icon.chars().count() > 32 {
@@ -749,7 +869,11 @@ pub async fn update_category(
         let mut cursor: Option<String> = Some(pid.clone());
         while let Some(cid) = cursor {
             if cid == category.id {
-                return Err(ApiError::new(400, "CATEGORY_CYCLE", "不能将分类移动到自身或其子分类下"));
+                return Err(ApiError::new(
+                    400,
+                    "CATEGORY_CYCLE",
+                    "不能将分类移动到自身或其子分类下",
+                ));
             }
             cursor = conn
                 .query_row(
@@ -761,7 +885,13 @@ pub async fn update_category(
                 .flatten();
         }
     }
-    assert_sibling_name_free(&conn, &ledger_id, parent_id.as_deref(), &name, Some(&category.id))?;
+    assert_sibling_name_free(
+        &conn,
+        &ledger_id,
+        parent_id.as_deref(),
+        &name,
+        Some(&category.id),
+    )?;
     let now = now_ms();
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
@@ -816,12 +946,19 @@ pub async fn delete_category(
         }
     }
     if child.is_some() || used {
-        return Err(ApiError::new(400, "CATEGORY_IN_USE", "该分类下还有账目或子分类，无法删除"));
+        return Err(ApiError::new(
+            400,
+            "CATEGORY_IN_USE",
+            "该分类下还有账目或子分类，无法删除",
+        ));
     }
     let now = now_ms();
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
-        conn.execute("DELETE FROM ledger_categories WHERE id = ?1", params![category.id])?;
+        conn.execute(
+            "DELETE FROM ledger_categories WHERE id = ?1",
+            params![category.id],
+        )?;
         touch_ledger(&conn, &ledger_id, now)?;
         Ok(())
     })();
@@ -850,19 +987,27 @@ struct BuiltBillFields {
     attachments_json: String,
 }
 
-fn validate_bill_input(input: &BillReq) -> ApiResult<(String, f64, String, String, Vec<AttachmentRef>)> {
+fn validate_bill_input(
+    input: &BillReq,
+) -> ApiResult<(String, f64, String, String, Vec<AttachmentRef>)> {
     let title = trim_required(&input.title, "title", "请输入名称")?;
     check_len(&title, "title", 1, 60, "请输入名称", "名称最多 60 个字符")?;
     let amount = validate_amount(input.amount, "amount")?;
     let date = validate_date(&input.date, "date")?;
     if input.payment_details.is_empty() {
-        return Err(ApiError::validation("paymentDetails", "请至少添加一条付款明细"));
+        return Err(ApiError::validation(
+            "paymentDetails",
+            "请至少添加一条付款明细",
+        ));
     }
     if input.payment_details.len() > 200 {
         return Err(ApiError::validation("paymentDetails", "付款明细过多"));
     }
     if input.bearer_details.is_empty() {
-        return Err(ApiError::validation("bearerDetails", "请至少添加一条承担明细"));
+        return Err(ApiError::validation(
+            "bearerDetails",
+            "请至少添加一条承担明细",
+        ));
     }
     if input.bearer_details.len() > 200 {
         return Err(ApiError::validation("bearerDetails", "承担明细过多"));
@@ -932,7 +1077,13 @@ fn build_bill_fields(
     if bearer_total != amount_cents {
         return Err(ApiError::invalid_input("承担明细金额合计需等于账目金额"));
     }
-    let attachments = resolve_attachments(conn, ledger_id, &attachment_refs, now_ms(), &state.base_path)?;
+    let attachments = resolve_attachments(
+        conn,
+        ledger_id,
+        &attachment_refs,
+        now_ms(),
+        &state.base_path,
+    )?;
     Ok(BuiltBillFields {
         title,
         amount_cents,
@@ -1088,7 +1239,9 @@ struct BuiltSettlementFields {
     attachments_json: String,
 }
 
-fn validate_settlement_input(input: &SettlementReq) -> ApiResult<(String, String, f64, String, String, Vec<AttachmentRef>)> {
+fn validate_settlement_input(
+    input: &SettlementReq,
+) -> ApiResult<(String, String, f64, String, String, Vec<AttachmentRef>)> {
     validate_id(&input.from_member_id, "fromMemberId")?;
     validate_id(&input.to_member_id, "toMemberId")?;
     let amount = validate_amount(input.amount, "amount")?;
@@ -1106,14 +1259,30 @@ fn validate_settlement_input(input: &SettlementReq) -> ApiResult<(String, String
     ))
 }
 
-fn build_settlement_fields(conn: &Connection, state: &AppState, ledger_id: &str, input: &SettlementReq) -> ApiResult<BuiltSettlementFields> {
-    let (from_member_id, to_member_id, amount, date, note, attachment_refs) = validate_settlement_input(input)?;
+fn build_settlement_fields(
+    conn: &Connection,
+    state: &AppState,
+    ledger_id: &str,
+    input: &SettlementReq,
+) -> ApiResult<BuiltSettlementFields> {
+    let (from_member_id, to_member_id, amount, date, note, attachment_refs) =
+        validate_settlement_input(input)?;
     if from_member_id == to_member_id {
-        return Err(ApiError::new(400, "INVALID_SETTLEMENT", "转账人与收款人不能是同一成员"));
+        return Err(ApiError::new(
+            400,
+            "INVALID_SETTLEMENT",
+            "转账人与收款人不能是同一成员",
+        ));
     }
     get_member_row(conn, ledger_id, &from_member_id)?;
     get_member_row(conn, ledger_id, &to_member_id)?;
-    let attachments = resolve_attachments(conn, ledger_id, &attachment_refs, now_ms(), &state.base_path)?;
+    let attachments = resolve_attachments(
+        conn,
+        ledger_id,
+        &attachment_refs,
+        now_ms(),
+        &state.base_path,
+    )?;
     Ok(BuiltSettlementFields {
         from_member_id,
         to_member_id,
@@ -1234,7 +1403,10 @@ pub async fn delete_settlement(
     let now = now_ms();
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
-        conn.execute("DELETE FROM settlements WHERE id = ?1", params![settlement.id])?;
+        conn.execute(
+            "DELETE FROM settlements WHERE id = ?1",
+            params![settlement.id],
+        )?;
         touch_ledger(&conn, &ledger_id, now)?;
         Ok(())
     })();

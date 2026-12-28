@@ -57,9 +57,7 @@ pub fn normalize_base_path(raw: &str) -> Result<String, String> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~'))
         {
-            return Err(format!(
-                "只能包含字母、数字与 - _ . ~（收到 {segment:?}）"
-            ));
+            return Err(format!("只能包含字母、数字与 - _ . ~（收到 {segment:?}）"));
         }
     }
     if value == "/api" || value.starts_with("/api/") {
@@ -89,15 +87,7 @@ mod tests {
         assert_eq!(normalize_base_path("/panel_1.2~x").unwrap(), "/panel_1.2~x");
 
         for bad in [
-            "/a//b",
-            "/a/../b",
-            "/../x",
-            "/a/./b",
-            "/a b",
-            "/api",
-            "/api/x",
-            "/ebill?x",
-            "/a\\b",
+            "/a//b", "/a/../b", "/../x", "/a/./b", "/a b", "/api", "/api/x", "/ebill?x", "/a\\b",
             "/a#b",
         ] {
             assert!(normalize_base_path(bad).is_err(), "应当拒绝 {bad:?}");

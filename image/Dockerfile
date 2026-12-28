@@ -13,12 +13,12 @@ RUN apt-get update \
  && chown -R eikabill:eikabill /data \
  && chmod 0755 /usr/local/bin/eikabill-server
 
-ENV PORT=3000 \
+ENV PORT=8101 \
     DATA_DIR=/data \
     COOKIE_SECURE=false
 
 VOLUME ["/data"]
-EXPOSE 3000
+EXPOSE 8101
 
 USER eikabill
 

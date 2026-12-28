@@ -208,7 +208,7 @@ async function handleSubmit() {
         />
       </n-form-item>
 
-      <p v-if="isSelf" class="hint">{{ t('users.formSelfRoleHint') }}</p>
+      <n-el tag="p" v-if="isSelf" class="hint">{{ t('users.formSelfRoleHint') }}</n-el>
     </n-form>
 
     <template #footer>

@@ -140,8 +140,8 @@ async function handleSubmit() {
       </n-list-item>
     </n-list>
 
-    <div class="note-field">
-      <span class="note-label">{{ t('settlements.note') }}</span>
+    <n-el class="note-field">
+      <n-el tag="span" class="note-label">{{ t('settlements.note') }}</n-el>
       <n-input
         v-model:value="note"
         type="textarea"
@@ -149,7 +149,7 @@ async function handleSubmit() {
         :placeholder="t('settlements.notePh')"
         :maxlength="500"
       />
-    </div>
+    </n-el>
 
     <template #footer>
       <n-space justify="end" :size="12">

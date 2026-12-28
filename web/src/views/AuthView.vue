@@ -117,11 +117,11 @@ onMounted(loadStatus)
 </script>
 
 <template>
-  <div class="auth-page">
-    <div class="auth-shell">
-      <div class="auth-brand">
+  <n-el class="auth-page">
+    <n-el class="auth-shell">
+      <n-el class="auth-brand">
         <!-- 品牌字标与 public/logo.svg 同源 -->
-        <span class="brand-mark" aria-hidden="true">
+        <n-el tag="span" class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" fill="none">
             <path
               d="M22.5 20.5h19M22.5 32h15M22.5 43.5h19M22.5 20.5v23"
@@ -130,35 +130,35 @@ onMounted(loadStatus)
               stroke-linecap="round"
             />
           </svg>
-        </span>
-        <div class="brand-text">
-          <strong>EikaBill</strong>
-          <span>{{ t('app') }}</span>
-        </div>
-      </div>
+        </n-el>
+        <n-el class="brand-text">
+          <n-el tag="strong">EikaBill</n-el>
+          <n-el tag="span">{{ t('app') }}</n-el>
+        </n-el>
+      </n-el>
 
       <n-card class="auth-card" :bordered="false">
         <template #header>
-          <div class="card-header">
-            <h1>{{ isSetup ? t('auth.setupTitle') : t('auth.welcomeBack') }}</h1>
-            <p>{{ isSetup ? t('auth.setupSub') : t('auth.welcomeSub') }}</p>
-          </div>
+          <n-el class="card-header">
+            <n-el tag="h1">{{ isSetup ? t('auth.setupTitle') : t('auth.welcomeBack') }}</n-el>
+            <n-el tag="p">{{ isSetup ? t('auth.setupSub') : t('auth.welcomeSub') }}</n-el>
+          </n-el>
         </template>
 
         <n-spin :show="statusLoading">
-          <div class="card-body">
+          <n-el class="card-body">
             <n-alert
               v-if="statusError"
               type="error"
               :bordered="false"
               class="alert"
             >
-              <div class="alert-row">
-                <span>{{ statusError }}</span>
+              <n-el class="alert-row">
+                <n-el tag="span">{{ statusError }}</n-el>
                 <n-button text type="error" @click="loadStatus">{{
                   t('common.retry')
                 }}</n-button>
-              </div>
+              </n-el>
             </n-alert>
 
             <n-alert
@@ -234,14 +234,14 @@ onMounted(loadStatus)
               </n-button>
             </n-form>
 
-            <p v-if="isSetup" class="hint">{{ t('auth.setupHint') }}</p>
-          </div>
+            <n-el tag="p" v-if="isSetup" class="hint">{{ t('auth.setupHint') }}</n-el>
+          </n-el>
         </n-spin>
       </n-card>
 
-      <p class="auth-footer">{{ t('auth.footer') }}</p>
-    </div>
-  </div>
+      <n-el tag="p" class="auth-footer">{{ t('auth.footer') }}</n-el>
+    </n-el>
+  </n-el>
 </template>
 
 <style scoped>

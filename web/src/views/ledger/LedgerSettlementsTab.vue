@@ -331,7 +331,7 @@ function confirmDelete(settlement: Settlement) {
 </script>
 
 <template>
-  <div v-if="ledger" class="settlements-tab">
+  <n-el v-if="ledger" class="settlements-tab">
     <!-- 总览：总支出 / 已付款 / 未付款 -->
     <n-el class="settlement-summary">
       <n-el class="summary-item">
@@ -368,25 +368,25 @@ function confirmDelete(settlement: Settlement) {
       </n-el>
     </n-el>
 
-    <div class="settlement-overview">
+    <n-el class="settlement-overview">
     <!-- 结算统计 -->
     <n-card :title="t('settlements.settleTitle')" size="small" class="panel-card settle-panel">
       <template #header-extra>
         <n-text depth="3" class="panel-hint">{{ t('settlements.settleHint') }}</n-text>
       </template>
       <n-table :bordered="false" :single-line="true" size="small" class="settle-table">
-        <thead>
-          <tr>
-            <th>{{ t('settlements.member') }}</th>
-            <th class="num">{{ t('settlements.totalShare') }}</th>
-            <th class="num">{{ t('settlements.paid') }}</th>
-            <th class="num">{{ t('settlements.unpaidShare') }}</th>
-            <th class="num">{{ t('settlements.balance') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in memberRows" :key="row.memberId">
-            <td>
+        <n-el tag="thead">
+          <n-el tag="tr">
+            <n-el tag="th">{{ t('settlements.member') }}</n-el>
+            <n-el tag="th" class="num">{{ t('settlements.totalShare') }}</n-el>
+            <n-el tag="th" class="num">{{ t('settlements.paid') }}</n-el>
+            <n-el tag="th" class="num">{{ t('settlements.unpaidShare') }}</n-el>
+            <n-el tag="th" class="num">{{ t('settlements.balance') }}</n-el>
+          </n-el>
+        </n-el>
+        <n-el tag="tbody">
+          <n-el tag="tr" v-for="row in memberRows" :key="row.memberId">
+            <n-el tag="td">
               <n-flex align="center" :size="8" :wrap="false">
                 <n-avatar
                   round
@@ -397,28 +397,28 @@ function confirmDelete(settlement: Settlement) {
                 </n-avatar>
                 <n-text class="member-name">{{ row.name }}</n-text>
               </n-flex>
-            </td>
-            <td class="num">
+            </n-el>
+            <n-el tag="td" class="num">
               <n-el class="cell-main">{{ formatMoney(row.totalShare) }}</n-el>
               <n-el tag="span" class="cell-sub">
                 {{ t('settlements.paidShareSub', { amount: formatMoney(row.paidShare) }) }}
               </n-el>
-            </td>
-            <td class="num">
+            </n-el>
+            <n-el tag="td" class="num">
               <n-el class="cell-main">{{ formatMoney(row.paid) }}</n-el>
               <n-el tag="span" class="cell-sub">
                 {{ t('settlements.transferSub', { amount: signedMoney(row.netTransfers) }) }}
               </n-el>
-            </td>
-            <td class="num">
+            </n-el>
+            <n-el tag="td" class="num">
               <n-el class="cell-main" :class="{ 'is-warning': row.unpaidShareCents > 0 }">
                 {{ row.unpaidShareCents > 0 ? formatMoney(row.unpaidShare) : '—' }}
               </n-el>
               <n-el v-if="row.unpaidCount > 0" tag="span" class="cell-sub">
                 {{ t('settlements.unpaidBillsSub', { n: row.unpaidCount }) }}
               </n-el>
-            </td>
-            <td class="num">
+            </n-el>
+            <n-el tag="td" class="num">
               <n-text
                 :type="
                   balanceClass(row.balance) === 'is-over'
@@ -431,36 +431,36 @@ function confirmDelete(settlement: Settlement) {
               >
                 {{ balanceText(row.balance) }}
               </n-text>
-            </td>
-          </tr>
-        </tbody>
+            </n-el>
+          </n-el>
+        </n-el>
         <tfoot>
-          <tr class="total-row">
-            <td>{{ t('settlements.totalRow') }}</td>
-            <td class="num">{{ formatMoney(settlementTotals.total) }}</td>
-            <td class="num">{{ formatMoney(settlementTotals.paidTotal) }}</td>
-            <td class="num">
+          <n-el tag="tr" class="total-row">
+            <n-el tag="td">{{ t('settlements.totalRow') }}</n-el>
+            <n-el tag="td" class="num">{{ formatMoney(settlementTotals.total) }}</n-el>
+            <n-el tag="td" class="num">{{ formatMoney(settlementTotals.paidTotal) }}</n-el>
+            <n-el tag="td" class="num">
               {{
                 settlementTotals.unpaidCount > 0
                   ? formatMoney(settlementTotals.unpaidTotal)
                   : '—'
               }}
-            </td>
-            <td class="num">
+            </n-el>
+            <n-el tag="td" class="num">
               <n-text depth="3">{{ t('settlements.balancedTotal') }}</n-text>
-            </td>
-          </tr>
+            </n-el>
+          </n-el>
         </tfoot>
       </n-table>
 
       <!-- 移动端：成员结算卡片 -->
-      <div class="settle-cards">
-        <div
+      <n-el class="settle-cards">
+        <n-el
           v-for="row in memberRows"
           :key="row.memberId"
           class="settle-member-card"
         >
-          <div class="settle-member-head">
+          <n-el class="settle-member-head">
             <n-flex align="center" :size="8" :wrap="false">
               <n-avatar round :size="24" class="member-avatar">
                 {{ letter(row.name) }}
@@ -480,38 +480,38 @@ function confirmDelete(settlement: Settlement) {
             >
               {{ balanceText(row.balance) }}
             </n-text>
-          </div>
-          <div class="settle-mobile-row">
-            <span class="settle-mobile-label">{{ t('settlements.totalShare') }}</span>
-            <div class="settle-mobile-val">
-              <strong>{{ formatMoney(row.totalShare) }}</strong>
-              <span class="settle-mobile-sub">
+          </n-el>
+          <n-el class="settle-mobile-row">
+            <n-el tag="span" class="settle-mobile-label">{{ t('settlements.totalShare') }}</n-el>
+            <n-el class="settle-mobile-val">
+              <n-el tag="strong">{{ formatMoney(row.totalShare) }}</n-el>
+              <n-el tag="span" class="settle-mobile-sub">
                 {{ t('settlements.paidShareSub', { amount: formatMoney(row.paidShare) }) }}
-              </span>
-            </div>
-          </div>
-          <div class="settle-mobile-row">
-            <span class="settle-mobile-label">{{ t('settlements.paid') }}</span>
-            <div class="settle-mobile-val">
-              <strong>{{ formatMoney(row.paid) }}</strong>
-              <span class="settle-mobile-sub">
+              </n-el>
+            </n-el>
+          </n-el>
+          <n-el class="settle-mobile-row">
+            <n-el tag="span" class="settle-mobile-label">{{ t('settlements.paid') }}</n-el>
+            <n-el class="settle-mobile-val">
+              <n-el tag="strong">{{ formatMoney(row.paid) }}</n-el>
+              <n-el tag="span" class="settle-mobile-sub">
                 {{ t('settlements.transferSub', { amount: signedMoney(row.netTransfers) }) }}
-              </span>
-            </div>
-          </div>
-          <div class="settle-mobile-row">
-            <span class="settle-mobile-label">{{ t('settlements.unpaidShare') }}</span>
-            <div class="settle-mobile-val">
-              <strong :class="{ 'is-warning': row.unpaidShareCents > 0 }">
+              </n-el>
+            </n-el>
+          </n-el>
+          <n-el class="settle-mobile-row">
+            <n-el tag="span" class="settle-mobile-label">{{ t('settlements.unpaidShare') }}</n-el>
+            <n-el class="settle-mobile-val">
+              <n-el tag="strong" :class="{ 'is-warning': row.unpaidShareCents > 0 }">
                 {{ row.unpaidShareCents > 0 ? formatMoney(row.unpaidShare) : '—' }}
-              </strong>
-              <span v-if="row.unpaidCount > 0" class="settle-mobile-sub">
+              </n-el>
+              <n-el tag="span" v-if="row.unpaidCount > 0" class="settle-mobile-sub">
                 {{ t('settlements.unpaidBillsSub', { n: row.unpaidCount }) }}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
+              </n-el>
+            </n-el>
+          </n-el>
+        </n-el>
+      </n-el>
       <n-el v-if="settlementTotals.unpaidCount > 0" class="unpaid-notice">
         <n-el class="unpaid-dot" />
         <n-el tag="span">
@@ -561,7 +561,7 @@ function confirmDelete(settlement: Settlement) {
       </n-list>
     </n-card>
 
-    </div>
+    </n-el>
 
     <!-- 转账记录时间线：按日期分组，同一天转账卡片水平并排、可换行；始终保留今天节点与结算占位 -->
     <n-card
@@ -570,7 +570,7 @@ function confirmDelete(settlement: Settlement) {
       class="panel-card timeline-card"
       content-style="padding: 0;"
     >
-      <div class="timeline-scroll">
+      <n-el class="timeline-scroll">
       <n-timeline class="settlement-timeline">
         <n-timeline-item
           v-for="group in groupedTransfers"
@@ -671,7 +671,7 @@ function confirmDelete(settlement: Settlement) {
           </n-flex>
         </n-timeline-item>
       </n-timeline>
-      </div>
+      </n-el>
     </n-card>
 
     <SettlementFormModal
@@ -689,7 +689,7 @@ function confirmDelete(settlement: Settlement) {
       v-model:show="previewVisible"
       :attachment="previewAttachment"
     />
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

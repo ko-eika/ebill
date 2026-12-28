@@ -111,8 +111,11 @@ fn ebill_parse_valid_and_corrupt() {
     assert_eq!(to_cents(parsed.data.bills[0].amount), 1234);
 
     // 破坏 ledger.json 但保留原 manifest -> 校验和不匹配
-    let mut tampered = bytes.clone();
-    let pos = tampered.windows(10).position(|w| w == b"{ \"ledger\"").unwrap_or(0);
+    let tampered = bytes.clone();
+    let pos = tampered
+        .windows(10)
+        .position(|w| w == b"{ \"ledger\"")
+        .unwrap_or(0);
     let _ = pos;
     let mut bad_zip_cursor = std::io::Cursor::new(Vec::new());
     {
@@ -141,10 +144,16 @@ fn ebill_parse_valid_and_corrupt() {
 fn db_initializes_v9_schema() {
     let dir = tempfile::tempdir().unwrap();
     let conn = open_db(dir.path()).expect("open fresh db");
-    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
     assert_eq!(version, 9);
     let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table'", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(count >= 10);
     drop(conn);

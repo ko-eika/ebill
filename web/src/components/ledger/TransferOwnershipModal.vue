@@ -156,7 +156,7 @@ async function handleSubmit() {
       </n-form-item>
     </n-form>
 
-    <p v-if="hintText" class="hint secondary">{{ hintText }}</p>
+    <n-el tag="p" v-if="hintText" class="hint secondary">{{ hintText }}</n-el>
 
     <template #footer>
       <n-space justify="end" :size="12">

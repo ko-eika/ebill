@@ -8,7 +8,8 @@
 | 要做什么 | 必读顺序 |
 |---|---|
 | 任何任务 | 本文件 → `docs/PROGRESS.md`（当前状态与已知问题） |
-| 改功能 / 接口 / 数据模型 | `docs/PLAN.md` → `docs/STANDARDS.md` → `docs/ID_SPEC.md` → `docs/EBILLE_FORMAT.md`（涉导入导出时） |
+| 改功能 / 接口 / 数据模型 | `docs/PLAN.md` → `docs/API.md` → `docs/STANDARDS.md` → `docs/ID_SPEC.md` → `docs/EBILLE_FORMAT.md`（涉导入导出时） |
+| 改界面 / 交互 / 主题细节 | `docs/DESIGN.md` → `docs/STANDARDS.md` |
 | 改前端 / 主题 / i18n | `docs/STANDARDS.md` → 本文件「前端」规则 |
 | 构建 / 部署 / 发版 | `docs/DEPLOY.md` → `CONTRIBUTING.md` |
 | 遇到怪问题 | `docs/PITFALLS.md` |
@@ -53,8 +54,8 @@ cargo clippy --all-targets && cargo fmt --all -- --check
 ```
 
 - 前端改动后必须 `cd web && npm run typecheck` 与 `cd web && npm run build`；后端改动后 `cargo test --release --locked`。
-- 本地联调：先 `cd web && npm run build`（供后端内嵌），再终端 A `cargo run --release`（后端 3000，默认 `BASE_PATH=/ebill`，接口在 `/ebill/api`），终端 B `cd web && npm run dev`（Vite 5173，`/ebill/api` 代理到 3000，访问 `http://localhost:5173/ebill/`）。
-- 回归脚本在 `web/` 下执行并需隔离数据：`cd web && TEST_DB=<隔离副本>/eika-bill.db BASE=http://127.0.0.1:3000 npm run test:parity`，不要指向真实 `data/`。
+- 本地联调：先 `cd web && npm run build`（供后端内嵌），再终端 A `cargo run --release`（后端 8101，默认 `BASE_PATH=/ebill`，接口在 `/ebill/api`），终端 B `cd web && npm run dev`（Vite 5173，`/ebill/api` 代理到 8101，访问 `http://localhost:5173/ebill/`）。
+- 回归脚本在 `web/` 下执行并需隔离数据：`cd web && TEST_DB=<隔离副本>/eika-bill.db BASE=http://127.0.0.1:8101 npm run test:parity`，不要指向真实 `data/`。
 
 ## 硬性规则
 
@@ -71,11 +72,11 @@ cargo clippy --all-targets && cargo fmt --all -- --check
 11. **文档节奏**：实质改动后更新 `docs/PROGRESS.md`（当前状态、已完成、未验证项）；计划变化更新 `docs/PLAN.md`；新踩坑补 `docs/PITFALLS.md`。不把进度流水写进 README。
 12. **Git 统一分支模型**（详见 `CONTRIBUTING.md`）：
     - 日常开发与预发布（`vX.Y.Z-alpha.N` / `-beta.N` 标签与提交）只在 `preview` 分支，允许细粒度提交，格式 `<type>(<scope>): <subject>`，type 必填，标题以动词开头（`feat` 写「新增 …」、`fix` 写「修复 …」，正文分条列新增功能 / 修复问题，详见 `CONTRIBUTING.md` §2）。
-    - `master` 只在里程碑转正时接收**一条**发布提交：把 `preview` 相对上一正式标签的差异压成一条（`git cherry-pick --no-commit <上一正式标签>..preview` 或 `git merge --squash preview`），提交格式 `feat(vX.Y.Z): <摘要>`，打附注标签 `vX.Y.Z`。
+    - `master` 只在里程碑转正时接收**一条**发布提交：把 `preview` 相对上一正式标签的差异压成一条（`git cherry-pick --no-commit <上一正式标签>..preview` 或 `git merge --squash preview`），提交格式：MINOR / MAJOR 里程碑用 `feat(vX.Y.Z): 新增 <本版本主要新增能力>`，仅修复的 PATCH 里程碑用 `fix(vX.Y.Z): 修复 <本版本主要修复问题>`；打附注标签 `vX.Y.Z`。
     - **`master` 禁止出现 alpha / beta / rc 提交或标签**、禁止零碎提交、禁止 merge commit、禁止 WIP。
     - 转正后把 `master` 同步回 `preview`（保证 `git diff master preview` 为空）。不 push、不改写已发布历史、不改 remote，除非用户明确要求。
     - 版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0：不兼容 → MAJOR；向后兼容新功能 / 重点交付 → MINOR；仅修复 → PATCH。版本号同时同步 `web/package.json` 与 `web/package-lock.json`（`Cargo.toml` 的 `version` 保持同号）。
-    - 当前 `master` 共 4 条正式里程碑提交（`v0.1.0` → `v0.2.0` → `v0.3.0` → `v0.4.0`，均带附注标签），`preview` 与 `master` 已对齐同一 `v0.4.0` 发布提交并推送至 `origin`（`https://github.com/ko-eika/ebill.git`）；原含 alpha / beta 与过程提交的早期历史保存在本地备份分支（`dev/pre-normalization-2026-12`、`backup/preview-before-v0.4.0`，不推送）。
+    - 当前 `master` 共 5 条正式里程碑提交（`v0.1.0` → `v0.2.0` → `v0.3.0` → `v0.4.0` → `v0.5.0`，均带附注标签），`preview` 已同步 `v0.5.0` 发布提交并推送至 `origin`（`https://github.com/ko-eika/ebill.git`）；原含 alpha / beta 与过程提交的早期历史保存在本地备份分支（`dev/pre-normalization-2026-12`、`backup/preview-before-v0.4.0`，不推送）。
 
 ## 文件导览
 

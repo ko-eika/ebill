@@ -59,7 +59,11 @@ pub fn get_ledger_member_ids(conn: &Connection, ledger_id: &str) -> ApiResult<Ha
     Ok(ids)
 }
 
-pub fn find_member_by_user_id(conn: &Connection, ledger_id: &str, user_id: &str) -> ApiResult<Option<MemberRow>> {
+pub fn find_member_by_user_id(
+    conn: &Connection,
+    ledger_id: &str,
+    user_id: &str,
+) -> ApiResult<Option<MemberRow>> {
     Ok(conn
         .query_row(
             "SELECT id, ledger_id, name, user_id, role, permission, joined_at
@@ -114,7 +118,11 @@ pub fn map_category_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CategoryRow
     })
 }
 
-pub fn get_category_row(conn: &Connection, ledger_id: &str, category_id: &str) -> ApiResult<CategoryRow> {
+pub fn get_category_row(
+    conn: &Connection,
+    ledger_id: &str,
+    category_id: &str,
+) -> ApiResult<CategoryRow> {
     conn.query_row(
         "SELECT id, ledger_id, name, color, icon, parent_id
          FROM ledger_categories WHERE ledger_id = ?1 AND id = ?2",
@@ -175,7 +183,11 @@ pub fn map_settlement_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Settlemen
 pub const SETTLEMENT_SELECT: &str =
     "SELECT id, ledger_id, from_member_id, to_member_id, amount_cents, date, note, attachments, created_by, created_at, updated_at FROM settlements";
 
-pub fn get_settlement_row(conn: &Connection, ledger_id: &str, settlement_id: &str) -> ApiResult<SettlementRow> {
+pub fn get_settlement_row(
+    conn: &Connection,
+    ledger_id: &str,
+    settlement_id: &str,
+) -> ApiResult<SettlementRow> {
     conn.query_row(
         &format!("{SETTLEMENT_SELECT} WHERE ledger_id = ?1 AND id = ?2"),
         params![ledger_id, settlement_id],
@@ -251,8 +263,7 @@ pub fn ensure_ledger_attachment(
          VALUES (?1, ?2, ?3, NULL, ?4, ?5)",
         params![ledger_id, upload_id, name, now, now],
     )?;
-    get_ledger_attachment_with_upload(conn, ledger_id, upload_id)?
-        .ok_or_else(ApiError::internal)
+    get_ledger_attachment_with_upload(conn, ledger_id, upload_id)?.ok_or_else(ApiError::internal)
 }
 
 pub fn resolve_attachments(
@@ -280,7 +291,12 @@ pub fn resolve_attachments(
     Ok(result)
 }
 
-pub fn hydrate_attachments(conn: &Connection, ledger_id: &str, raw: Option<&str>, base_path: &str) -> ApiResult<Vec<AttachmentJson>> {
+pub fn hydrate_attachments(
+    conn: &Connection,
+    ledger_id: &str,
+    raw: Option<&str>,
+    base_path: &str,
+) -> ApiResult<Vec<AttachmentJson>> {
     let parsed = parse_json_array::<serde_json::Value>(raw);
     let mut result: Vec<AttachmentJson> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -326,7 +342,11 @@ pub fn hydrate_attachments(conn: &Connection, ledger_id: &str, raw: Option<&str>
     Ok(result)
 }
 
-pub fn build_ledger_json(conn: &Connection, ledger_id: &str, base_path: &str) -> ApiResult<LedgerJson> {
+pub fn build_ledger_json(
+    conn: &Connection,
+    ledger_id: &str,
+    base_path: &str,
+) -> ApiResult<LedgerJson> {
     let ledger = get_ledger_row(conn, ledger_id)?;
 
     let mut members_stmt = conn.prepare(
@@ -365,12 +385,16 @@ pub fn build_ledger_json(conn: &Connection, ledger_id: &str, base_path: &str) ->
         })
         .collect();
 
-    let mut bill_stmt = conn.prepare(&format!("{BILL_SELECT} WHERE ledger_id = ?1 ORDER BY rowid ASC"))?;
+    let mut bill_stmt = conn.prepare(&format!(
+        "{BILL_SELECT} WHERE ledger_id = ?1 ORDER BY rowid ASC"
+    ))?;
     let bill_rows: Vec<BillRow> = bill_stmt
         .query_map(params![ledger_id], map_bill_row)?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut settlement_stmt = conn.prepare(&format!("{SETTLEMENT_SELECT} WHERE ledger_id = ?1 ORDER BY rowid ASC"))?;
+    let mut settlement_stmt = conn.prepare(&format!(
+        "{SETTLEMENT_SELECT} WHERE ledger_id = ?1 ORDER BY rowid ASC"
+    ))?;
     let settlement_rows: Vec<SettlementRow> = settlement_stmt
         .query_map(params![ledger_id], map_settlement_row)?
         .collect::<Result<Vec<_>, _>>()?;
@@ -400,7 +424,8 @@ pub fn build_ledger_json(conn: &Connection, ledger_id: &str, base_path: &str) ->
         .map(|row| {
             let payment_details: Vec<PaymentDetailStored> = parse_json_array(Some(&row.payers));
             let bearer_details: Vec<BearerDetailStored> = parse_json_array(Some(&row.bearer_ids));
-            let attachments = hydrate_attachments(conn, &row.ledger_id, Some(&row.attachments), base_path)?;
+            let attachments =
+                hydrate_attachments(conn, &row.ledger_id, Some(&row.attachments), base_path)?;
             Ok(BillJson {
                 id: row.id,
                 ledger_id: row.ledger_id,
@@ -436,7 +461,8 @@ pub fn build_ledger_json(conn: &Connection, ledger_id: &str, base_path: &str) ->
     let settlements_json = settlement_rows
         .into_iter()
         .map(|row| {
-            let attachments = hydrate_attachments(conn, &row.ledger_id, Some(&row.attachments), base_path)?;
+            let attachments =
+                hydrate_attachments(conn, &row.ledger_id, Some(&row.attachments), base_path)?;
             Ok(SettlementJson {
                 id: row.id,
                 ledger_id: row.ledger_id,

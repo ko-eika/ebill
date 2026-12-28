@@ -8,12 +8,12 @@
 
 ## 0. 里程碑版本规范（置顶）
 
-> 正式版本 `vMAJOR.MINOR.PATCH`；每个正式版本 = 一个里程碑 = `master` 上唯一一条 `feat(vX.Y.Z): ...` 发布提交 + 附注标签 `vX.Y.Z`；`-alpha.N` / `-beta.N` / `-rc.N` 只留在 `preview`，**永不进入 `master`**。
+> 正式版本 `vMAJOR.MINOR.PATCH`；每个正式版本 = 一个里程碑 = `master` 上唯一一条发布提交（MINOR / MAJOR 为 `feat(vX.Y.Z): 新增 ...`，仅修复的 PATCH 为 `fix(vX.Y.Z): 修复 ...`）+ 附注标签 `vX.Y.Z`；`-alpha.N` / `-beta.N` / `-rc.N` 只留在 `preview`，**永不进入 `master`**。
 
 | 级别 | 何时递增 | 本项目典型情形 |
 |---|---|---|
 | **MAJOR 大版本（X）** | 存在**不兼容变更**，或对外契约已稳定、从 `0.x` 发布 `1.0.0` | 删除/改名 HTTP API 字段或改变错误契约；SQLite 结构/数据语义变更无法平滑自动升级；`.ebill` 格式不兼容；必需环境变量/部署方式不兼容；或 `0.x` 稳定后发布 `1.0.0` |
-| **MINOR 小版本（Y）** | **向后兼容**的新功能、新模块、可感知能力或重要交付里程碑（`0.x` 阶段的默认演进方式） | 新增账本/结算/预算等功能；雪花主键迁移与 `.ebill` 导出导入（`v0.2.0`）；Rust 单二进制重写（`v0.3.0`）；统一仓库布局、发布方式与可配置子路径部署（`v0.4.0`）；安全基线与工程门禁（`v0.5.0` 计划）；`0.x` 阶段的不兼容变更也升 MINOR 并写 `BREAKING CHANGE` |
+| **MINOR 小版本（Y）** | **向后兼容**的新功能、新模块、可感知能力或重要交付里程碑（`0.x` 阶段的默认演进方式） | 新增账本/结算/预算等功能；雪花主键迁移与 `.ebill` 导出导入（`v0.2.0`）；Rust 单二进制重写（`v0.3.0`）；统一仓库布局、发布方式与可配置子路径部署（`v0.4.0`）；安全基线与工程门禁（`v0.5.0`）；`0.x` 阶段的不兼容变更也升 MINOR 并写 `BREAKING CHANGE` |
 | **PATCH 修订版（Z）** | 仅**向后兼容**的缺陷修复、安全修补、文案 / 样式 / 依赖微调，无新功能 | 修复移动端适配、导入决策 bug、安全漏洞、错误文案；例如 `v0.3.1` |
 
 判定顺序（命中即止）：**不兼容 → MAJOR** ｜ **有新功能 / 新交付里程碑且旧数据旧配置可平滑升级 → MINOR** ｜ **只有修复与微调 → PATCH**。一个里程碑同时包含多类改动时按最高级计；禁止跳号；预发布不占正式版本号（`v0.4.0-beta.1` → `v0.4.0`）。破坏性变更页脚写 `BREAKING CHANGE: ...` 并在 `docs/PLAN.md` / `docs/DEPLOY.md` 写明迁移方法。
@@ -33,7 +33,7 @@
 3. `master` 上禁止：`-alpha` / `-beta` / `-rc` 的提交或标签、零碎开发提交、`merge` 提交、WIP / 临时提交。
 4. 转正流程是将 `preview` 相对上一正式标签的差异**压成一条**提交，不是 `git merge preview`（禁止在 `master` 产生合并提交）。
 5. 转正完成后把 `master` 同步回 `preview`（`git merge --ff-only master`），保证 `git diff master preview` 为空。
-6. **历史已重整（2026-12-28 经确认）**：`v0.1.0` 周期内的 `alpha` / `beta` 过程提交与零碎提交已合并为单一 `feat(v0.1.0)` 发布提交；`master` 现为 4 条正式里程碑提交：`v0.1.0`（`23cb8af`）、`v0.2.0`（`b5e8d24`）、`v0.3.0`（`14ddc44`）、`v0.4.0`（见 `git log master`），各自带附注标签。同日按 §2 规范化了全部正式提交与 `preview` 文档提交的描述（标题写明「新增 / 修复 / 文档」等，正文分条列新增功能），代码树未变、仅提交哈希更新。原含 alpha/beta 的早期历史保留在本地备份分支 `dev/pre-normalization-2026-12`、`backup/origin-master-2026-12`、`backup/origin-preview-2026-12`（不推送、可删）。本地 `master` 已按里程碑历史覆盖推送至 `origin`（`https://github.com/ko-eika/ebill.git`，默认分支 `master`），`preview` 与 `master` 指向同一 `v0.4.0` 发布提交。
+6. **历史已重整（2026-12-28 经确认）**：`v0.1.0` 周期内的 `alpha` / `beta` 过程提交与零碎提交已合并为单一 `feat(v0.1.0)` 发布提交；`master` 现为 5 条正式里程碑提交：`v0.1.0`（`23cb8af`）、`v0.2.0`（`b5e8d24`）、`v0.3.0`（`14ddc44`）、`v0.4.0`、`v0.5.0`（见 `git log master`），各自带附注标签。同日按 §2 规范化了全部正式提交与 `preview` 文档提交的描述（标题写明「新增 / 修复 / 文档」等，正文分条列新增功能），代码树未变、仅提交哈希更新。原含 alpha/beta 的早期历史保留在本地备份分支 `dev/pre-normalization-2026-12`、`backup/origin-master-2026-12`、`backup/origin-preview-2026-12`（不推送、可删）。本地 `master` 已按里程碑历史覆盖推送至 `origin`（`https://github.com/ko-eika/ebill.git`，默认分支 `master`），`preview` 与 `master` 指向同一 `v0.4.0` 发布提交。
 7. 本仓库默认分支为 `master`；此后不改写已发布历史，不 push、不改 remote，除非用户明确要求。
 
 ## 2. 提交描述规范
@@ -52,12 +52,12 @@
   - 其他类型用「重构 / 调整 / 优化 / 新增文档 / 测试 / 构建」等动词开头；
   - 禁止只写「初始正式版本」「更新」「优化」「修复 bug」这类笼统标题。
 - **正文**：空一行后分条列出要点，按 `新增功能：` / `修复问题：` / `其他变更：` 归类（没有的项可省略），再写动机、兼容性影响或验证摘要；破坏性变更在页脚写 `BREAKING CHANGE: ...`。
-- **master 发布提交**：标题固定 `feat(vX.Y.Z): 新增 <本版本主要新增能力>`；正文必须分条列出本版本的「新增功能」与「修复问题」。
+- **master 发布提交**：MINOR / MAJOR 里程碑标题为 `feat(vX.Y.Z): 新增 <本版本主要新增能力>`，正文分条列出本版本的「新增功能」与「修复问题」；PATCH 里程碑（仅向后兼容修复、无新功能）标题为 `fix(vX.Y.Z): 修复 <本版本主要修复问题>`，正文分条列出本版本的「修复问题」。
 
 | type | 标明 | 使用场景 |
 | --- | --- | --- |
-| `feat` | 新增功能 | 新功能、新接口、新页面、数据模型迁移；master 发布提交固定用 `feat(vX.Y.Z)` |
-| `fix` | 修复 bug | 修复缺陷（含移动端适配、交互异常、校验错误） |
+| `feat` | 新增功能 | 新功能、新接口、新页面、数据模型迁移；MINOR / MAJOR 里程碑的 master 发布提交用 `feat(vX.Y.Z)` |
+| `fix` | 修复 bug | 修复缺陷（含移动端适配、交互异常、校验错误）；PATCH 里程碑的 master 发布提交用 `fix(vX.Y.Z)` |
 | `refactor` | 重构 | 重构结构 / 组件替换 / 内部实现调整，不新增功能也不修 bug |
 | `style` | 样式调整 | 布局、排版、视觉与文案样式调整，不改变业务行为 |
 | `docs` | 文档 | 仅文档变更 |
@@ -101,7 +101,8 @@ git tag -a v0.4.0-beta.1 -m v0.4.0-beta.1
 # 3. 切到 master，把相对上一正式标签的差异压成一条发布提交
 git checkout master
 git cherry-pick --no-commit <上一正式标签>..preview     # 或用 git merge --squash preview
-git commit -m "feat(vX.Y.Z): 新增 <本版本主要新增能力>"
+git commit -m "feat(vX.Y.Z): 新增 <本版本主要新增能力>"   # MINOR / MAJOR 里程碑
+# 仅修复的 PATCH 里程碑改用：git commit -m "fix(vX.Y.Z): 修复 <本版本主要修复问题>"
 git tag -a v0.4.0 -m v0.4.0
 
 # 4. preview 同步 master，保持两条分支代码树一致
@@ -122,7 +123,7 @@ git diff master preview                                 # 应为空
 - 版本号必须同步：`Cargo.toml` 的 `version`、`web/package.json` 与 `web/package-lock.json`（在 `web/` 下执行 `npm version --no-git-tag-version` 或 `npm install --package-lock-only`，注意保留跨平台 optional 依赖）；根目录不再有 `package.json`。
 - 数据库迁移须递增 `src/db.rs` 的 `user_version` 并在里程碑说明中标注；当前 v9 基线为 `migrations/0001_baseline_v9.sql`（后续结构变更新增 `000N_*.sql` / 增量迁移并补迁移器），主键与 ID 规则见 `docs/ID_SPEC.md`。
 - 变更 `.ebill` 导出结构须递增 `docs/EBILLE_FORMAT.md` 的 `formatVersion`，保证向后兼容或明确拒绝旧版本。
-- 示例：`v0.1.0` 初始正式版（MINOR）；`v0.2.0` 雪花主键 + `.ebill`（MINOR）；`v0.3.0` Rust 单二进制（MINOR）；`v0.4.0` 统一仓库布局与子路径部署（MINOR）；`v0.5.0` 安全基线与工程门禁（计划，MINOR）；仅修复 → `v0.3.1`（PATCH）；对外 API / DB / `.ebill` 不兼容并完成稳定化后 → `v1.0.0`，其后破坏性变更才升 MAJOR。
+- 示例：`v0.1.0` 初始正式版（MINOR）；`v0.2.0` 雪花主键 + `.ebill`（MINOR）；`v0.3.0` Rust 单二进制（MINOR）；`v0.4.0` 统一仓库布局与子路径部署（MINOR）；`v0.5.0` 安全基线与工程门禁（MINOR）；仅修复 → `v0.3.1`（PATCH）；对外 API / DB / `.ebill` 不兼容并完成稳定化后 → `v1.0.0`，其后破坏性变更才升 MAJOR。
 
 ## 5. 里程碑历史
 
@@ -132,9 +133,9 @@ git diff master preview                                 # 应为空
 | `v0.2.0` | 全量迁移雪花主键；`.ebill` 导出导入、差异预览与逐条决策 | MINOR | `master` 提交 `b5e8d24` + 附注标签 `v0.2.0` |
 | `v0.3.0` | Rust 后端重构为单二进制（内嵌前端）；`/ebill` 子路径；Docker 多阶段构建；106 项 API 对照回归；CI 与 MIT 协议 | MINOR | `master` 提交 `14ddc44` + 附注标签 `v0.3.0` |
 | `v0.4.0` | 规范化与交付一致：统一仓库布局（根 crate + `web/`）、统一发布方式（交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像）、可配置 `BASE_PATH` 子路径部署、文档自包含 | MINOR | `master` 发布提交 + 附注标签 `v0.4.0` |
-| `v0.5.0`（计划） | 安全基线（CSRF、CORS、附件授权、登录限速、安全响应头）+ 工程与可观测性（tracing、请求日志、clippy / fmt 门禁、CI 补全）+ 前端规范化 | MINOR | 下一正式版本（待 `preview` 完成后转正） |
+| `v0.5.0` | 安全基线（CSRF、CORS、附件授权、登录限速、安全响应头）+ 工程与可观测性（tracing、请求日志、clippy / fmt 门禁、CI 补全）+ 前端规范化（模板原生标签迁移、类型集中 `api/types.ts`） | MINOR | ✅ 2026-12-29 已发布：`master` 发布提交 + 附注标签 `v0.5.0`，`preview` 同步 |
 
-> 说明：2026-12-28 重建后的 `master` 只有以上正式里程碑提交，`git log --oneline master` 现为 `v0.4.0 → v0.3.0 → v0.2.0 → v0.1.0`；同日按 §2 规范化了全部提交描述（标题写明「新增 / 修复 / 文档」等，正文分条列新增功能）。`master` 已覆盖推送至 `origin`（`ko-eika/ebill`），`preview` 已与 `master` 对齐。原含 alpha/beta 的早期开发历史仅存于本地备份分支（不推送）。
+> 说明：2026-12-28 重建后的 `master` 只有以上正式里程碑提交，`git log --oneline master` 现为 `v0.5.0 → v0.4.0 → v0.3.0 → v0.2.0 → v0.1.0`；同日按 §2 规范化了全部提交描述（标题写明「新增 / 修复 / 文档」等，正文分条列新增功能）。`master` 已覆盖推送至 `origin`（`ko-eika/ebill`），`preview` 已与 `master` 对齐。原含 alpha/beta 的早期开发历史仅存于本地备份分支（不推送）。
 
 ## 6. AI 助手提交检查清单
 

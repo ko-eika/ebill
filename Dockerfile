@@ -36,12 +36,12 @@ RUN apt-get update \
 
 COPY --from=server-builder /build/target/release/eikabill-server /usr/local/bin/eikabill-server
 
-ENV PORT=3000 \
+ENV PORT=8101 \
     DATA_DIR=/data \
     COOKIE_SECURE=false
 
 VOLUME ["/data"]
-EXPOSE 3000
+EXPOSE 8101
 
 USER eikabill
 

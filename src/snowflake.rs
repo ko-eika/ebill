@@ -13,7 +13,9 @@ pub struct SnowflakeGen {
 impl SnowflakeGen {
     pub fn new(worker_id: u64) -> Result<Self, String> {
         if worker_id > 1023 {
-            return Err(format!("SNOWFLAKE_WORKER_ID 必须是 0..1023 的整数，当前为 {worker_id}"));
+            return Err(format!(
+                "SNOWFLAKE_WORKER_ID 必须是 0..1023 的整数，当前为 {worker_id}"
+            ));
         }
         Ok(Self {
             worker_id,
@@ -40,7 +42,7 @@ impl SnowflakeGen {
                 std::thread::sleep(std::time::Duration::from_millis(1));
                 timestamp = Self::current_ms();
                 if timestamp > limit {
-                    eprintln!("检测到系统时钟回拨，拒绝生成重复 ID");
+                    tracing::error!("检测到系统时钟回拨，拒绝生成重复 ID");
                     return Err(ApiError::internal());
                 }
             }
@@ -57,9 +59,8 @@ impl SnowflakeGen {
             self.sequence = 0;
         }
         self.last_timestamp = timestamp;
-        let id: u64 = (((timestamp - SNOWFLAKE_EPOCH) as u64) << 22)
-            | (self.worker_id << 12)
-            | self.sequence;
+        let id: u64 =
+            (((timestamp - SNOWFLAKE_EPOCH) as u64) << 22) | (self.worker_id << 12) | self.sequence;
         Ok(id.to_string())
     }
 }

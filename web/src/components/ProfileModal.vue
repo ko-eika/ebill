@@ -181,7 +181,7 @@ async function handleSubmit() {
       </n-form-item>
 
       <n-divider class="divider">{{ t('profile.passwordSection') }}</n-divider>
-      <p class="hint">{{ t('profile.passwordHint') }}</p>
+      <n-el tag="p" class="hint">{{ t('profile.passwordHint') }}</n-el>
 
       <n-form-item :label="t('profile.currentPassword')" path="currentPassword">
         <n-input

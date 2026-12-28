@@ -575,7 +575,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
 </script>
 
 <template>
-  <div
+  <n-el
     v-if="ledger"
     class="attachments-tab"
     @dragenter="onDragEnter"
@@ -643,16 +643,16 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
 
     <n-alert v-if="loadError" type="error" :bordered="false">
       <n-flex justify="space-between" align="center">
-        <span>{{ loadError }}</span>
+        <n-el tag="span">{{ loadError }}</n-el>
         <n-button text type="error" @click="loadAttachments">
           {{ t('common.retry') }}
         </n-button>
       </n-flex>
     </n-alert>
 
-    <div class="attachments-scroll">
+    <n-el class="attachments-scroll">
       <n-spin :show="loading || uploadingCount > 0">
-        <div v-if="!isEmptyView" class="file-grid">
+        <n-el v-if="!isEmptyView" class="file-grid">
           <template v-if="currentFolderId === null">
             <n-card
               v-for="folder in folders"
@@ -752,21 +752,21 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
                 </n-el>
               </n-el>
               <n-el class="file-meta">
-                <span>{{ formatBytes(attachment.size) }}</span>
-                <span class="sep">·</span>
-                <span>
+                <n-el tag="span">{{ formatBytes(attachment.size) }}</n-el>
+                <n-el tag="span" class="sep">·</n-el>
+                <n-el tag="span">
                   {{
                     attachment.usageCount > 0
                       ? t('attachments.usages', { n: attachment.usageCount })
                       : t('attachments.unused')
                   }}
-                </span>
+                </n-el>
               </n-el>
             </n-el>
           </n-card>
-        </div>
+        </n-el>
       </n-spin>
-    </div>
+    </n-el>
 
     <!-- 新建 / 重命名文件夹 -->
     <n-modal
@@ -843,7 +843,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
         </n-el>
       </n-el>
     </n-el>
-  </div>
+  </n-el>
 </template>
 
 <style scoped>

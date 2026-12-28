@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use base64::Engine as _;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as AxPath, Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::Response;
 use axum::Extension;
+use base64::Engine as _;
 use futures_core::Stream;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -62,7 +62,9 @@ fn encode_uri_component(input: &str) -> String {
     let mut out = String::new();
     for b in input.as_bytes() {
         let ch = *b as char;
-        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '!' | '~' | '*' | '\'' | '(' | ')') {
+        if ch.is_ascii_alphanumeric()
+            || matches!(ch, '-' | '_' | '.' | '!' | '~' | '*' | '\'' | '(' | ')')
+        {
             out.push(ch);
         } else {
             out.push_str(&format!("%{:02X}", b));
@@ -82,7 +84,11 @@ struct ExportAttachmentRow {
     path: String,
 }
 
-fn export_ebill_to_file(state: &AppState, conn: &Connection, ledger_id: &str) -> ApiResult<(PathBuf, String)> {
+fn export_ebill_to_file(
+    state: &AppState,
+    conn: &Connection,
+    ledger_id: &str,
+) -> ApiResult<(PathBuf, String)> {
     let ledger_json = build_ledger_json(conn, ledger_id, &state.base_path)?;
     let ledger_name = ledger_json.name.clone();
     let tmp_dir = state.data_dir.join("ebill-tmp");
@@ -97,7 +103,11 @@ fn export_ebill_to_file(state: &AppState, conn: &Connection, ledger_id: &str) ->
     )?;
     let folders: Vec<EbillAttachmentFolder> = folder_stmt
         .query_map(params![ledger_id], |r| {
-            Ok(EbillAttachmentFolder { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)? })
+            Ok(EbillAttachmentFolder {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                created_at: r.get(2)?,
+            })
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -135,9 +145,15 @@ fn export_ebill_to_file(state: &AppState, conn: &Connection, ledger_id: &str) ->
         let hash = sha256_hex(&bytes);
         let entry_path = format!("files/{hash}");
         if emitted_paths.insert(entry_path.clone()) {
-            writer.start_file(entry_path.clone(), options).map_err(zip_err)?;
-            writer.write_all(&bytes).map_err(|e| zip_err(e))?;
-            manifest_files.push(EbillManifestFile { path: entry_path.clone(), sha256: hash.clone(), size: bytes.len() });
+            writer
+                .start_file(entry_path.clone(), options)
+                .map_err(zip_err)?;
+            writer.write_all(&bytes).map_err(zip_err)?;
+            manifest_files.push(EbillManifestFile {
+                path: entry_path.clone(),
+                sha256: hash.clone(),
+                size: bytes.len(),
+            });
         }
         let _ = &row.sha256;
         ebill_attachments.push(EbillAttachment {
@@ -153,42 +169,102 @@ fn export_ebill_to_file(state: &AppState, conn: &Connection, ledger_id: &str) ->
         });
     }
 
-    let members: Vec<EbillMember> = ledger_json.members.iter().map(|m| {
-        let bound_user = match (&m.user_id, &m.username) {
-            (Some(uid), Some(un)) => Some(BoundUser { user_id: uid.clone(), username: un.clone() }),
-            _ => None,
-        };
-        EbillMember {
-            id: m.id.clone(), name: m.name.clone(), role: m.role.clone(),
-            permission: m.permission.clone(), joined_at: m.joined_at, bound_user,
-        }
-    }).collect();
-    let categories: Vec<EbillCategory> = ledger_json.categories.iter().map(|c| EbillCategory {
-        id: c.id.clone(), name: c.name.clone(), color: c.color.clone(), icon: c.icon.clone(), parent_id: c.parent_id.clone(),
-    }).collect();
-    let bills: Vec<EbillBill> = ledger_json.bills.iter().map(|b| EbillBill {
-        id: b.id.clone(), title: b.title.clone(), amount: b.amount, date: b.date.clone(),
-        payment_details: b.payment_details.iter().map(|p| EbillPaymentDetail {
-            id: p.id.clone(), category_id: p.category_id.clone(), member_id: p.member_id.clone(), amount: p.amount, paid_at: p.paid_at.clone(),
-        }).collect(),
-        bearer_details: b.bearer_details.iter().map(|d| EbillBearerDetail { member_id: d.member_id.clone(), amount: d.amount }).collect(),
-        note: b.note.clone(),
-        attachments: b.attachments.iter().map(|a| a.id.clone()).collect(),
-        created_by: b.created_by.clone(), created_at: b.created_at, updated_at: b.updated_at,
-    }).collect();
-    let settlements: Vec<EbillSettlement> = ledger_json.settlements.iter().map(|s| EbillSettlement {
-        id: s.id.clone(), from_member_id: s.from_member_id.clone(), to_member_id: s.to_member_id.clone(),
-        amount: s.amount, date: s.date.clone(), note: s.note.clone(),
-        attachments: s.attachments.iter().map(|a| a.id.clone()).collect(),
-        created_by: s.created_by.clone(), created_at: s.created_at, updated_at: s.updated_at,
-    }).collect();
+    let members: Vec<EbillMember> = ledger_json
+        .members
+        .iter()
+        .map(|m| {
+            let bound_user = match (&m.user_id, &m.username) {
+                (Some(uid), Some(un)) => Some(BoundUser {
+                    user_id: uid.clone(),
+                    username: un.clone(),
+                }),
+                _ => None,
+            };
+            EbillMember {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                role: m.role.clone(),
+                permission: m.permission.clone(),
+                joined_at: m.joined_at,
+                bound_user,
+            }
+        })
+        .collect();
+    let categories: Vec<EbillCategory> = ledger_json
+        .categories
+        .iter()
+        .map(|c| EbillCategory {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            color: c.color.clone(),
+            icon: c.icon.clone(),
+            parent_id: c.parent_id.clone(),
+        })
+        .collect();
+    let bills: Vec<EbillBill> = ledger_json
+        .bills
+        .iter()
+        .map(|b| EbillBill {
+            id: b.id.clone(),
+            title: b.title.clone(),
+            amount: b.amount,
+            date: b.date.clone(),
+            payment_details: b
+                .payment_details
+                .iter()
+                .map(|p| EbillPaymentDetail {
+                    id: p.id.clone(),
+                    category_id: p.category_id.clone(),
+                    member_id: p.member_id.clone(),
+                    amount: p.amount,
+                    paid_at: p.paid_at.clone(),
+                })
+                .collect(),
+            bearer_details: b
+                .bearer_details
+                .iter()
+                .map(|d| EbillBearerDetail {
+                    member_id: d.member_id.clone(),
+                    amount: d.amount,
+                })
+                .collect(),
+            note: b.note.clone(),
+            attachments: b.attachments.iter().map(|a| a.id.clone()).collect(),
+            created_by: b.created_by.clone(),
+            created_at: b.created_at,
+            updated_at: b.updated_at,
+        })
+        .collect();
+    let settlements: Vec<EbillSettlement> = ledger_json
+        .settlements
+        .iter()
+        .map(|s| EbillSettlement {
+            id: s.id.clone(),
+            from_member_id: s.from_member_id.clone(),
+            to_member_id: s.to_member_id.clone(),
+            amount: s.amount,
+            date: s.date.clone(),
+            note: s.note.clone(),
+            attachments: s.attachments.iter().map(|a| a.id.clone()).collect(),
+            created_by: s.created_by.clone(),
+            created_at: s.created_at,
+            updated_at: s.updated_at,
+        })
+        .collect();
     let data = EbillLedger {
         ledger: EbillLedgerMeta {
-            name: ledger_json.name.clone(), description: ledger_json.description.clone(), color: ledger_json.color.clone(),
-            created_at: ledger_json.created_at, updated_at: ledger_json.updated_at,
+            name: ledger_json.name.clone(),
+            description: ledger_json.description.clone(),
+            color: ledger_json.color.clone(),
+            created_at: ledger_json.created_at,
+            updated_at: ledger_json.updated_at,
         },
-        members, categories, bills, settlements,
-        attachment_folders: folders, attachments: ebill_attachments,
+        members,
+        categories,
+        bills,
+        settlements,
+        attachment_folders: folders,
+        attachments: ebill_attachments,
     };
     let ledger_bytes = serde_json::to_vec_pretty(&data).map_err(|_| ApiError::internal())?;
     let manifest = EbillManifest {
@@ -205,7 +281,9 @@ fn export_ebill_to_file(state: &AppState, conn: &Connection, ledger_id: &str) ->
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|_| ApiError::internal())?;
     writer.start_file("ledger.json", options).map_err(zip_err)?;
     writer.write_all(&ledger_bytes).map_err(zip_err)?;
-    writer.start_file("manifest.json", options).map_err(zip_err)?;
+    writer
+        .start_file("manifest.json", options)
+        .map_err(zip_err)?;
     writer.write_all(&manifest_bytes).map_err(zip_err)?;
     writer.finish().map_err(zip_err)?;
     Ok((tmp_path, ledger_name))
@@ -222,7 +300,11 @@ fn js_value_to_string(v: Option<&Value>) -> String {
         Some(Value::Bool(b)) => b.to_string(),
         Some(Value::Number(n)) => n.to_string(),
         Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(items)) => items.iter().map(|x| js_value_to_string(Some(x))).collect::<Vec<_>>().join(","),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|x| js_value_to_string(Some(x)))
+            .collect::<Vec<_>>()
+            .join(","),
         Some(Value::Object(_)) => "[object Object]".to_string(),
     }
 }
@@ -234,39 +316,62 @@ pub fn parse_ebill_archive(path: &Path) -> ApiResult<ParsedEbill> {
         return Err(fail("INVALID_EBILL", "文件内容为空或超过 100MB 上限"));
     }
     let file = std::fs::File::open(path)?;
-    let mut archive = ZipArchive::new(file).map_err(|_| fail("INVALID_EBILL", "不是有效的 .ebill（ZIP）文件"))?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|_| fail("INVALID_EBILL", "不是有效的 .ebill（ZIP）文件"))?;
 
     let mut manifest_bytes = Vec::new();
     match archive.by_name("manifest.json") {
         Ok(mut f) => {
-            f.read_to_end(&mut manifest_bytes).map_err(|_| fail("INVALID_EBILL", "不是有效的 .ebill（ZIP）文件"))?;
+            f.read_to_end(&mut manifest_bytes)
+                .map_err(|_| fail("INVALID_EBILL", "不是有效的 .ebill（ZIP）文件"))?;
         }
         Err(_) => return Err(fail("INVALID_EBILL", "缺少 manifest.json 或 ledger.json")),
     }
     let mut ledger_bytes = Vec::new();
     match archive.by_name("ledger.json") {
         Ok(mut f) => {
-            f.read_to_end(&mut ledger_bytes).map_err(|_| fail("INVALID_EBILL", "不是有效的 .ebill（ZIP）文件"))?;
+            f.read_to_end(&mut ledger_bytes)
+                .map_err(|_| fail("INVALID_EBILL", "不是有效的 .ebill（ZIP）文件"))?;
         }
         Err(_) => return Err(fail("INVALID_EBILL", "缺少 manifest.json 或 ledger.json")),
     }
-    let manifest_value: Value = serde_json::from_slice(&manifest_bytes)
-        .map_err(|_| fail("INVALID_EBILL", "manifest.json 或 ledger.json 不是合法 JSON"))?;
-    let data_value: Value = serde_json::from_slice(&ledger_bytes)
-        .map_err(|_| fail("INVALID_EBILL", "manifest.json 或 ledger.json 不是合法 JSON"))?;
+    let manifest_value: Value = serde_json::from_slice(&manifest_bytes).map_err(|_| {
+        fail(
+            "INVALID_EBILL",
+            "manifest.json 或 ledger.json 不是合法 JSON",
+        )
+    })?;
+    let data_value: Value = serde_json::from_slice(&ledger_bytes).map_err(|_| {
+        fail(
+            "INVALID_EBILL",
+            "manifest.json 或 ledger.json 不是合法 JSON",
+        )
+    })?;
 
-    if !manifest_value.is_object() || manifest_value.get("format").and_then(|v| v.as_str()) != Some(EBILL_FORMAT) {
+    if !manifest_value.is_object()
+        || manifest_value.get("format").and_then(|v| v.as_str()) != Some(EBILL_FORMAT)
+    {
         return Err(fail("INVALID_EBILL", "不是 EikaBill 账本文件格式"));
     }
-    let version_ok = manifest_value.get("formatVersion").and_then(|v| v.as_i64()) == Some(EBILL_FORMAT_VERSION);
+    let version_ok =
+        manifest_value.get("formatVersion").and_then(|v| v.as_i64()) == Some(EBILL_FORMAT_VERSION);
     if !version_ok {
         return Err(fail(
             "UNSUPPORTED_EBILL_VERSION",
-            format!("不支持的 .ebill 版本：{}", js_value_to_string(manifest_value.get("formatVersion"))),
+            format!(
+                "不支持的 .ebill 版本：{}",
+                js_value_to_string(manifest_value.get("formatVersion"))
+            ),
         ));
     }
-    if !manifest_value.get("files").map(|v| v.is_array()).unwrap_or(false)
-        || !manifest_value.get("ledgerSha256").map(|v| v.is_string()).unwrap_or(false)
+    if !manifest_value
+        .get("files")
+        .map(|v| v.is_array())
+        .unwrap_or(false)
+        || !manifest_value
+            .get("ledgerSha256")
+            .map(|v| v.is_string())
+            .unwrap_or(false)
     {
         return Err(fail("INVALID_EBILL", "manifest.json 结构不完整"));
     }
@@ -275,7 +380,10 @@ pub fn parse_ebill_archive(path: &Path) -> ApiResult<ParsedEbill> {
         .and_then(|v| v.as_str())
         .unwrap_or_default();
     if sha256_hex(&ledger_bytes) != declared_sha {
-        return Err(fail("EBILL_CHECKSUM_MISMATCH", "ledger.json 校验失败，文件可能已损坏"));
+        return Err(fail(
+            "EBILL_CHECKSUM_MISMATCH",
+            "ledger.json 校验失败，文件可能已损坏",
+        ));
     }
     let manifest: EbillManifest = serde_json::from_value(manifest_value)
         .map_err(|_| fail("INVALID_EBILL", "manifest.json 结构不完整"))?;
@@ -284,40 +392,77 @@ pub fn parse_ebill_archive(path: &Path) -> ApiResult<ParsedEbill> {
             .by_name(&file.path)
             .map_err(|_| fail("EBILL_MISSING_FILE", format!("缺少附件文件：{}", file.path)))?;
         let mut bytes = Vec::new();
-        entry
-            .read_to_end(&mut bytes)
-            .map_err(|_| fail("EBILL_CHECKSUM_MISMATCH", format!("附件校验失败：{}", file.path)))?;
+        entry.read_to_end(&mut bytes).map_err(|_| {
+            fail(
+                "EBILL_CHECKSUM_MISMATCH",
+                format!("附件校验失败：{}", file.path),
+            )
+        })?;
         if bytes.len() != file.size || sha256_hex(&bytes) != file.sha256 {
-            return Err(fail("EBILL_CHECKSUM_MISMATCH", format!("附件校验失败：{}", file.path)));
+            return Err(fail(
+                "EBILL_CHECKSUM_MISMATCH",
+                format!("附件校验失败：{}", file.path),
+            ));
         }
     }
 
     if !data_value.is_object()
-        || !data_value.get("ledger").map(|v| v.is_object()).unwrap_or(false)
-        || !data_value.get("ledger").and_then(|v| v.get("name")).map(|v| v.is_string()).unwrap_or(false)
+        || !data_value
+            .get("ledger")
+            .map(|v| v.is_object())
+            .unwrap_or(false)
+        || !data_value
+            .get("ledger")
+            .and_then(|v| v.get("name"))
+            .map(|v| v.is_string())
+            .unwrap_or(false)
     {
         return Err(fail("INVALID_EBILL", "ledger.json 结构不完整"));
     }
-    for key in ["members", "categories", "bills", "settlements", "attachmentFolders", "attachments"] {
+    for key in [
+        "members",
+        "categories",
+        "bills",
+        "settlements",
+        "attachmentFolders",
+        "attachments",
+    ] {
         if !data_value.get(key).map(|v| v.is_array()).unwrap_or(false) {
-            return Err(fail("INVALID_EBILL", format!("ledger.json 缺少 {key} 数组")));
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("ledger.json 缺少 {key} 数组"),
+            ));
         }
     }
     let ledger_data: EbillLedger = serde_json::from_value(data_value)
         .map_err(|_| fail("INVALID_EBILL", "ledger.json 结构不完整"))?;
 
     let member_ids: HashSet<&str> = ledger_data.members.iter().map(|m| m.id.as_str()).collect();
-    let category_ids: HashSet<&str> = ledger_data.categories.iter().map(|c| c.id.as_str()).collect();
-    let folder_ids: HashSet<&str> = ledger_data.attachment_folders.iter().map(|f| f.id.as_str()).collect();
+    let category_ids: HashSet<&str> = ledger_data
+        .categories
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    let folder_ids: HashSet<&str> = ledger_data
+        .attachment_folders
+        .iter()
+        .map(|f| f.id.as_str())
+        .collect();
     let file_paths: HashSet<&str> = manifest.files.iter().map(|f| f.path.as_str()).collect();
     let mut attachment_ids: HashSet<&str> = HashSet::new();
     for a in &ledger_data.attachments {
         if a.id.is_empty() || a.file.is_empty() || !file_paths.contains(a.file.as_str()) {
-            return Err(fail("INVALID_EBILL", format!("附件 {} 引用的文件不存在", a.name)));
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("附件 {} 引用的文件不存在", a.name),
+            ));
         }
         if let Some(fid) = &a.folder_id {
             if !folder_ids.contains(fid.as_str()) {
-                return Err(fail("INVALID_EBILL", format!("附件 {} 引用的文件夹不存在", a.name)));
+                return Err(fail(
+                    "INVALID_EBILL",
+                    format!("附件 {} 引用的文件夹不存在", a.name),
+                ));
             }
         }
         if !attachment_ids.insert(a.id.as_str()) {
@@ -327,61 +472,103 @@ pub fn parse_ebill_archive(path: &Path) -> ApiResult<ParsedEbill> {
     for c in &ledger_data.categories {
         if let Some(pid) = &c.parent_id {
             if !category_ids.contains(pid.as_str()) {
-                return Err(fail("INVALID_EBILL", format!("分类 {} 引用的父级分类不存在", c.name)));
+                return Err(fail(
+                    "INVALID_EBILL",
+                    format!("分类 {} 引用的父级分类不存在", c.name),
+                ));
             }
         }
     }
     for b in &ledger_data.bills {
         if b.payment_details.is_empty() {
-            return Err(fail("INVALID_EBILL", format!("账目 {} 缺少付款明细", b.title)));
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("账目 {} 缺少付款明细", b.title),
+            ));
         }
         if b.bearer_details.is_empty() {
-            return Err(fail("INVALID_EBILL", format!("账目 {} 缺少承担明细", b.title)));
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("账目 {} 缺少承担明细", b.title),
+            ));
         }
         let pay_total: i64 = b.payment_details.iter().map(|p| to_cents(p.amount)).sum();
         let bear_total: i64 = b.bearer_details.iter().map(|d| to_cents(d.amount)).sum();
         if to_cents(b.amount) != pay_total || to_cents(b.amount) != bear_total {
-            return Err(fail("INVALID_EBILL", format!("账目 {} 的明细金额合计不等于总额", b.title)));
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("账目 {} 的明细金额合计不等于总额", b.title),
+            ));
         }
         for p in &b.payment_details {
             if !category_ids.contains(p.category_id.as_str()) {
-                return Err(fail("INVALID_EBILL", format!("账目 {} 的付款分类不存在", b.title)));
+                return Err(fail(
+                    "INVALID_EBILL",
+                    format!("账目 {} 的付款分类不存在", b.title),
+                ));
             }
             if let Some(mid) = &p.member_id {
                 if !member_ids.contains(mid.as_str()) {
-                    return Err(fail("INVALID_EBILL", format!("账目 {} 的付款人不存在", b.title)));
+                    return Err(fail(
+                        "INVALID_EBILL",
+                        format!("账目 {} 的付款人不存在", b.title),
+                    ));
                 }
             }
         }
         for d in &b.bearer_details {
             if !member_ids.contains(d.member_id.as_str()) {
-                return Err(fail("INVALID_EBILL", format!("账目 {} 的承担人不存在", b.title)));
+                return Err(fail(
+                    "INVALID_EBILL",
+                    format!("账目 {} 的承担人不存在", b.title),
+                ));
             }
         }
         for id in &b.attachments {
             if !attachment_ids.contains(id.as_str()) {
-                return Err(fail("INVALID_EBILL", format!("账目 {} 引用了不存在的附件", b.title)));
+                return Err(fail(
+                    "INVALID_EBILL",
+                    format!("账目 {} 引用了不存在的附件", b.title),
+                ));
             }
         }
         if !b.created_by.is_empty() && !member_ids.contains(b.created_by.as_str()) {
-            return Err(fail("INVALID_EBILL", format!("账目 {} 的记录人不存在", b.title)));
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("账目 {} 的记录人不存在", b.title),
+            ));
         }
     }
     for s in &ledger_data.settlements {
-        if !member_ids.contains(s.from_member_id.as_str()) || !member_ids.contains(s.to_member_id.as_str()) {
-            return Err(fail("INVALID_EBILL", format!("转账记录 {} 引用了不存在的成员", s.id)));
+        if !member_ids.contains(s.from_member_id.as_str())
+            || !member_ids.contains(s.to_member_id.as_str())
+        {
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("转账记录 {} 引用了不存在的成员", s.id),
+            ));
         }
         for id in &s.attachments {
             if !attachment_ids.contains(id.as_str()) {
-                return Err(fail("INVALID_EBILL", format!("转账记录 {} 引用了不存在的附件", s.id)));
+                return Err(fail(
+                    "INVALID_EBILL",
+                    format!("转账记录 {} 引用了不存在的附件", s.id),
+                ));
             }
         }
         if !s.created_by.is_empty() && !member_ids.contains(s.created_by.as_str()) {
-            return Err(fail("INVALID_EBILL", format!("转账记录 {} 的记录人不存在", s.id)));
+            return Err(fail(
+                "INVALID_EBILL",
+                format!("转账记录 {} 的记录人不存在", s.id),
+            ));
         }
     }
 
-    Ok(ParsedEbill { manifest, data: ledger_data, archive_path: path.to_path_buf() })
+    Ok(ParsedEbill {
+        manifest,
+        data: ledger_data,
+        archive_path: path.to_path_buf(),
+    })
 }
 
 fn target_ledgers_for(conn: &Connection, user_id: &str) -> ApiResult<Vec<TargetLedgerInfo>> {
@@ -390,7 +577,11 @@ fn target_ledgers_for(conn: &Connection, user_id: &str) -> ApiResult<Vec<TargetL
     )?;
     let rows = stmt
         .query_map(params![user_id], |r| {
-            Ok(TargetLedgerInfo { id: r.get(0)?, name: r.get(1)?, updated_at: r.get(2)? })
+            Ok(TargetLedgerInfo {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                updated_at: r.get(2)?,
+            })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
@@ -406,13 +597,17 @@ fn read_decisions(headers: &HeaderMap) -> ApiResult<Option<ImportDecisions>> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw)
         .map_err(|_| fail("INVALID_DECISION", "决策参数格式错误"))?;
-    let text = String::from_utf8(bytes).map_err(|_| fail("INVALID_DECISION", "决策参数格式错误"))?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| fail("INVALID_DECISION", "决策参数格式错误"))?;
     serde_json::from_str::<ImportDecisions>(&text)
         .map(Some)
         .map_err(|_| fail("INVALID_DECISION", "决策参数格式错误"))
 }
 
-async fn save_and_parse_ebill(state: &AppState, body: &Bytes) -> ApiResult<(ParsedEbill, TempPath)> {
+async fn save_and_parse_ebill(
+    state: &AppState,
+    body: &Bytes,
+) -> ApiResult<(ParsedEbill, TempPath)> {
     let tmp_dir = state.data_dir.join("ebill-tmp");
     std::fs::create_dir_all(&tmp_dir)?;
     let tmp_path = tmp_dir.join(format!("upload-{}.ebill", state.next_id()?));
@@ -434,27 +629,36 @@ pub async fn export(
     let state2 = state.clone();
     let ledger_id = id.clone();
     let user2 = user.clone();
-    let (tmp_path, ledger_name) = tokio::task::spawn_blocking(move || -> ApiResult<(PathBuf, String)> {
-        let conn = state2.db.lock().unwrap_or_else(|e| e.into_inner());
-        let access = require_ledger_read(&conn, &ledger_id, &user2)?;
-        let name = access.ledger.name.clone();
-        let (path, _) = export_ebill_to_file(&state2, &conn, &ledger_id)?;
-        Ok((path, name))
-    })
-    .await
-    .map_err(|_| ApiError::internal())??;
+    let (tmp_path, ledger_name) =
+        tokio::task::spawn_blocking(move || -> ApiResult<(PathBuf, String)> {
+            let conn = state2.db.lock().unwrap_or_else(|e| e.into_inner());
+            let access = require_ledger_read(&conn, &ledger_id, &user2)?;
+            let name = access.ledger.name.clone();
+            let (path, _) = export_ebill_to_file(&state2, &conn, &ledger_id)?;
+            Ok((path, name))
+        })
+        .await
+        .map_err(|_| ApiError::internal())??;
 
     let file = tokio::fs::File::open(&tmp_path).await?;
     let len = file.metadata().await?.len();
-    let stream = TempFileStream { inner: ReaderStream::new(file), path: tmp_path };
+    let stream = TempFileStream {
+        inner: ReaderStream::new(file),
+        path: tmp_path,
+    };
     let mut response = Response::new(Body::from_stream(stream));
-    response.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/octet-stream"));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/octet-stream"),
+    );
     let disposition = format!(
         "attachment; filename=\"ledger.ebill\"; filename*=UTF-8''{}.ebill",
         encode_uri_component(&ledger_name)
     );
     if let Ok(hv) = header::HeaderValue::from_str(&disposition) {
-        response.headers_mut().insert(header::CONTENT_DISPOSITION, hv);
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, hv);
     }
     if let Ok(hv) = header::HeaderValue::from_str(&len.to_string()) {
         response.headers_mut().insert(header::CONTENT_LENGTH, hv);
@@ -470,7 +674,10 @@ pub async fn import_plan(
     body: Bytes,
 ) -> ApiResult<Response> {
     let user = auth.require()?;
-    let mode = query.get("mode").cloned().unwrap_or_else(|| "new".to_string());
+    let mode = query
+        .get("mode")
+        .cloned()
+        .unwrap_or_else(|| "new".to_string());
     if !mode_is_valid(&mode) {
         return Err(fail("INVALID_IMPORT_MODE", "不支持的导入模式"));
     }
@@ -479,9 +686,17 @@ pub async fn import_plan(
     let decisions = read_decisions(&headers)?;
     let mut bind_member_id = bind_param;
     if bind_member_id.is_empty() {
-        bind_member_id = parsed.data.members.first().map(|m| m.id.clone()).unwrap_or_default();
+        bind_member_id = parsed
+            .data
+            .members
+            .first()
+            .map(|m| m.id.clone())
+            .unwrap_or_default();
     }
-    let target_id_param = query.get("targetLedgerId").cloned().filter(|s| !s.is_empty());
+    let target_id_param = query
+        .get("targetLedgerId")
+        .cloned()
+        .filter(|s| !s.is_empty());
 
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut target_ledger_json: Option<LedgerJson> = None;
@@ -492,7 +707,11 @@ pub async fn import_plan(
         if let Some(target_id) = &target_id_param {
             let existing = get_ledger_row(&conn, target_id)?;
             if existing.created_by.as_deref() != Some(user.id.as_str()) {
-                return Err(ApiError::new(400, "FORBIDDEN", "只能覆盖或合并所有权属于当前用户的账本"));
+                return Err(ApiError::new(
+                    400,
+                    "FORBIDDEN",
+                    "只能覆盖或合并所有权属于当前用户的账本",
+                ));
             }
             target_ledger_json = Some(build_ledger_json(&conn, target_id, &state.base_path)?);
             let mut folder_stmt = conn.prepare(
@@ -500,7 +719,11 @@ pub async fn import_plan(
             )?;
             target_folders = folder_stmt
                 .query_map(params![target_id], |r| {
-                    Ok(TargetFolder { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)? })
+                    Ok(TargetFolder {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        created_at: r.get(2)?,
+                    })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut att_stmt = conn.prepare(
@@ -549,7 +772,10 @@ pub async fn import(
     body: Bytes,
 ) -> ApiResult<Response> {
     let user = auth.require()?;
-    let mode = query.get("mode").cloned().unwrap_or_else(|| "new".to_string());
+    let mode = query
+        .get("mode")
+        .cloned()
+        .unwrap_or_else(|| "new".to_string());
     if !mode_is_valid(&mode) {
         return Err(fail("INVALID_IMPORT_MODE", "不支持的导入模式"));
     }
@@ -562,7 +788,10 @@ pub async fn import(
     let options = EbillImportOptions {
         decisions,
         mode,
-        target_ledger_id: query.get("targetLedgerId").cloned().filter(|s| !s.is_empty()),
+        target_ledger_id: query
+            .get("targetLedgerId")
+            .cloned()
+            .filter(|s| !s.is_empty()),
         bind_member_id,
         user_id: user.id.clone(),
     };

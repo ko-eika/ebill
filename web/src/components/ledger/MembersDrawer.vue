@@ -102,7 +102,7 @@ function confirmRemove(member: LedgerMember) {
     @update:show="emit('update:show', $event)"
   >
     <n-drawer-content :title="t('members.title')" closable>
-      <div class="members-panel">
+      <n-el class="members-panel">
         <n-el class="panel-head">
           <n-text depth="3" class="hint">{{ t('members.subtitle') }}</n-text>
           <n-text v-if="!permissions.canManageMembers" depth="3" class="hint">
@@ -202,7 +202,7 @@ function confirmRemove(member: LedgerMember) {
             </n-el>
           </n-list-item>
         </n-list>
-      </div>
+      </n-el>
 
       <MemberFormModal
         v-model:show="showForm"

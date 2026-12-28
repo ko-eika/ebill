@@ -141,7 +141,7 @@ async function handleSubmit() {
       </n-form-item>
 
       <n-form-item :label="t('ledgers.formColor')">
-        <div class="color-swatches">
+        <n-el class="color-swatches">
           <n-button
             v-for="color in LEDGER_COLORS"
             :key="color"
@@ -153,7 +153,7 @@ async function handleSubmit() {
             :aria-pressed="form.color === color"
             @click="form.color = color"
           />
-        </div>
+        </n-el>
       </n-form-item>
     </n-form>
 

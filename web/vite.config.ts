@@ -54,7 +54,7 @@ export default defineConfig(({ command }) => {
       proxy: {
         // 开发期把 /ebill/api 透传给后端（后端默认 BASE_PATH=/ebill），避免跨域
         '/ebill/api': {
-          target: 'http://localhost:3000',
+          target: 'http://localhost:8101',
           changeOrigin: true,
         },
       },

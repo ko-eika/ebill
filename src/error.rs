@@ -1,4 +1,4 @@
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
@@ -15,6 +15,8 @@ pub struct ApiError {
     pub code: String,
     pub message: String,
     pub details: Option<Vec<FieldError>>,
+    /// 429 等限速响应附带的 `Retry-After` 秒数。
+    pub retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -24,7 +26,13 @@ impl ApiError {
             code: code.to_string(),
             message: message.into(),
             details: None,
+            retry_after: None,
         }
+    }
+
+    pub fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
     }
 
     pub fn invalid_input(message: impl Into<String>) -> Self {
@@ -40,6 +48,7 @@ impl ApiError {
                 path: path.to_string(),
                 message: message.into(),
             }]),
+            retry_after: None,
         }
     }
 
@@ -87,7 +96,13 @@ impl IntoResponse for ApiError {
                 details: self.details.as_ref(),
             },
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let Some(seconds) = self.retry_after {
+            if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
+                response.headers_mut().insert("retry-after", value);
+            }
+        }
+        response
     }
 }
 
@@ -95,14 +110,14 @@ pub type ApiResult<T> = Result<T, ApiError>;
 
 impl From<rusqlite::Error> for ApiError {
     fn from(err: rusqlite::Error) -> Self {
-        eprintln!("SQLite error: {err}");
+        tracing::error!(error = %err, "SQLite 操作失败");
         ApiError::internal()
     }
 }
 
 impl From<std::io::Error> for ApiError {
     fn from(err: std::io::Error) -> Self {
-        eprintln!("IO error: {err}");
+        tracing::error!(error = %err, "文件读写失败");
         ApiError::internal()
     }
 }

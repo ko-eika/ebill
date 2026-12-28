@@ -84,14 +84,14 @@ watch(
     :mask-closable="true"
     @update:show="emit('update:show', $event)"
   >
-    <div v-if="attachment" class="attachment-viewer">
-      <div class="viewer-bar">
-        <div class="viewer-title">
+    <n-el v-if="attachment" class="attachment-viewer">
+      <n-el class="viewer-bar">
+        <n-el class="viewer-title">
           <n-el tag="span" class="viewer-name">{{ attachment.name }}</n-el>
           <n-el tag="span" class="viewer-size">
             {{ formatBytes(attachment.size) }}
           </n-el>
-        </div>
+        </n-el>
         <n-space :size="4" :wrap="false" align="center">
           <n-tooltip>
             <template #trigger>
@@ -144,24 +144,24 @@ watch(
             {{ t('common.close') }}
           </n-tooltip>
         </n-space>
-      </div>
+      </n-el>
 
-      <div class="viewer-body">
-        <div v-if="isPdf" class="viewer-pdf-wrap">
+      <n-el class="viewer-body">
+        <n-el v-if="isPdf" class="viewer-pdf-wrap">
           <iframe
             :src="attachment.url"
             class="viewer-pdf"
             :title="attachment.name"
           />
-        </div>
-        <div v-else-if="isText" class="viewer-text-wrap">
+        </n-el>
+        <n-el v-else-if="isText" class="viewer-text-wrap">
           <n-spin v-if="textLoading" size="large" />
           <n-alert v-else-if="textError" type="error" :bordered="false">
             {{ textError }}
           </n-alert>
-          <pre v-else class="viewer-text">{{ textContent }}</pre>
-        </div>
-        <div v-else class="viewer-fallback">
+          <n-el tag="pre" v-else class="viewer-text">{{ textContent }}</n-el>
+        </n-el>
+        <n-el v-else class="viewer-fallback">
           <n-el class="viewer-badge">{{ fileBadge }}</n-el>
           <n-el tag="strong" class="viewer-fallback-name">
             {{ attachment.name }}
@@ -191,9 +191,9 @@ watch(
               {{ t('attachments.download') }}
             </n-button>
           </n-space>
-        </div>
-      </div>
-    </div>
+        </n-el>
+      </n-el>
+    </n-el>
   </n-modal>
 </template>
 

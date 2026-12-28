@@ -373,14 +373,14 @@ function confirm() {
     :mask-closable="!uploadingCount"
     @update:show="emit('update:show', $event)"
   >
-    <div
+    <n-el
       class="picker-drop-zone"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
       @dragleave="onDragLeave"
       @drop="onDrop"
     >
-    <div class="picker-toolbar">
+    <n-el class="picker-toolbar">
       <n-flex class="picker-location" align="center" :size="8" wrap>
         <n-button
           v-if="currentFolderId !== null"
@@ -425,19 +425,19 @@ function confirm() {
           </n-button>
         </n-upload>
       </n-flex>
-    </div>
+    </n-el>
 
     <n-spin :show="loading || uploadingCount > 0">
-      <div class="picker-body">
+      <n-el class="picker-body">
         <n-scrollbar style="height: 100%">
-          <div v-if="isEmptyView" class="picker-empty">
+          <n-el v-if="isEmptyView" class="picker-empty">
             <n-empty :description="t('attachments.pickerEmpty')">
               <template #extra>
                 <n-text depth="3">{{ t('attachments.pickerEmptyHint') }}</n-text>
               </template>
             </n-empty>
-          </div>
-          <div v-else class="picker-grid">
+          </n-el>
+          <n-el v-else class="picker-grid">
             <template v-if="currentFolderId === null">
               <n-el
                 v-for="folder in folders"
@@ -510,9 +510,9 @@ function confirm() {
                 </n-el>
               </n-el>
             </n-el>
-          </div>
+          </n-el>
         </n-scrollbar>
-      </div>
+      </n-el>
     </n-spin>
 
     <n-el v-if="dragging" class="picker-drop-overlay">
@@ -528,7 +528,7 @@ function confirm() {
         </n-el>
       </n-el>
     </n-el>
-    </div>
+    </n-el>
 
     <template #footer>
       <n-flex align="center" justify="space-between" :size="12" wrap>

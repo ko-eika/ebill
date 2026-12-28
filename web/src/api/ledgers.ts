@@ -5,7 +5,7 @@ import type {
   Ledger,
   LedgerAttachment,
   LedgerPermission,
-} from '@/mock/ledgers'
+} from './types'
 import { http } from './http'
 
 export interface LedgerPayload {
