@@ -189,9 +189,18 @@ const monthRows = computed<MonthRow[]>(() => {
 
 // ---------- ECharts 实例 ----------
 
-const pieEl = ref<HTMLDivElement | null>(null)
-const treemapEl = ref<HTMLDivElement | null>(null)
-const lineEl = ref<HTMLDivElement | null>(null)
+// 图表容器用 n-el 渲染：模板 ref 拿到的是组件实例（$el 才是真实 DOM），
+// ECharts 与 ResizeObserver 都需要真实 HTMLElement，这里统一解包。
+type ChartRef = HTMLDivElement | { $el?: Element } | null
+const pieEl = ref<ChartRef>(null)
+const treemapEl = ref<ChartRef>(null)
+const lineEl = ref<ChartRef>(null)
+
+function chartDom(target: ChartRef): HTMLDivElement | null {
+  if (!target) return null
+  if (target instanceof HTMLDivElement) return target
+  return target.$el instanceof HTMLDivElement ? target.$el : null
+}
 let pieChart: ReturnType<typeof echarts.init> | null = null
 let treemapChart: ReturnType<typeof echarts.init> | null = null
 let lineChart: ReturnType<typeof echarts.init> | null = null
@@ -219,7 +228,7 @@ function buildPieOption() {
   const surface = cssVar('--eb-surface', '#ffffff')
   const textSecondary = cssVar('--eb-text-secondary', '#64748b')
   const textTertiary = cssVar('--eb-text-tertiary', '#7b8a9e')
-  const compact = (pieEl.value?.clientWidth ?? 420) < 480
+  const compact = (chartDom(pieEl.value)?.clientWidth ?? 420) < 480
   const rows = topCategoryRows.value
   const totalValue = rows.reduce((sum, row) => sum + row.total, 0)
   const firstFraction =
@@ -399,22 +408,25 @@ function ensureChart(
 }
 
 function renderCharts() {
-  if (pieEl.value && topCategoryRows.value.length > 0) {
-    pieChart = ensureChart(pieChart, pieEl.value)
+  const pieDom = chartDom(pieEl.value)
+  if (pieDom && topCategoryRows.value.length > 0) {
+    pieChart = ensureChart(pieChart, pieDom)
     pieChart.setOption(buildPieOption(), true)
     pieChart.resize()
   } else if (pieChart) {
     pieChart.clear()
   }
-  if (treemapEl.value && allCategoryRows.value.length > 0) {
-    treemapChart = ensureChart(treemapChart, treemapEl.value)
+  const treemapDom = chartDom(treemapEl.value)
+  if (treemapDom && allCategoryRows.value.length > 0) {
+    treemapChart = ensureChart(treemapChart, treemapDom)
     treemapChart.setOption(buildTreemapOption(), true)
     treemapChart.resize()
   } else if (treemapChart) {
     treemapChart.clear()
   }
-  if (lineEl.value && monthRows.value.length > 0) {
-    lineChart = ensureChart(lineChart, lineEl.value)
+  const lineDom = chartDom(lineEl.value)
+  if (lineDom && monthRows.value.length > 0) {
+    lineChart = ensureChart(lineChart, lineDom)
     lineChart.setOption(buildLineOption(), true)
     lineChart.resize()
   } else if (lineChart) {
@@ -439,7 +451,8 @@ onMounted(() => {
       treemapChart?.resize()
       lineChart?.resize()
     })
-    for (const el of [pieEl.value, treemapEl.value, lineEl.value]) {
+    for (const target of [pieEl.value, treemapEl.value, lineEl.value]) {
+      const el = chartDom(target)
       if (el) resizeObserver.observe(el)
     }
   }

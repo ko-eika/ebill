@@ -412,8 +412,18 @@ button.brand-toggle {
   cursor: pointer;
 }
 
-.brand-toggle > * {
+.brand-toggle > *,
+.brand-toggle :deep(.n-button__content) > * {
   grid-area: 1 / 1;
+}
+
+/* n-button 会额外包一层 .n-button__content，让它继续按 1×1 网格叠放字标与箭头 */
+.brand-toggle :deep(.n-button__content) {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  margin: 0;
 }
 
 .brand-toggle-svg {

@@ -106,6 +106,7 @@
 | `v0.3.0` | 后端 Rust 化与交付 | Rust 单二进制内嵌前端；`/ebill` 子路径；Docker 多阶段镜像（非 root）；106 项 API 对照回归；GitHub Actions CI；MIT 协议 |
 | `v0.4.0` | 规范化与交付一致 | 统一仓库布局（根 crate + `web/`、`migrations/`、`tests/`）；统一发布方式（本机交叉编译 `x86_64-unknown-linux-musl` 静态二进制 + `image/Dockerfile` 轻量镜像，部署目录不放源码）；可配置 `BASE_PATH` 子路径部署（默认 `/ebill`，`/` 为根路径）；文档自包含 |
 | `v0.5.0` | 安全基线与工程门禁 | 会话级 CSRF、登录限速、附件授权、安全响应头、移除 permissive CORS、tracing 请求日志；clippy `-D warnings` / fmt 纳入 CI；前端 CSRF 注入、原生标签迁移、类型集中到 `api/types.ts` |
+| `v0.5.1` | 页面回归修复 | 图表模板 ref 解包（`n-el` 组件实例 `$el`）、侧栏品牌按钮叠放样式修复（PATCH，2026-12-29 已发布） |
 
 > 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
 
