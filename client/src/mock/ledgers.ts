@@ -17,7 +17,7 @@ export interface LedgerMember {
   /** 绑定用户的用户名（未绑定则无） */
   username?: string
   /** 绑定的系统用户 id（未绑定则无） */
-  userId?: number
+  userId?: string
   /** owner = 账本创建者 */
   role: LedgerMemberRole
   /** 非创建者成员的权限；创建者恒为全部权限 */
@@ -134,7 +134,7 @@ export interface Ledger {
 
 /** 可被绑定为账本成员的用户目录（来自 GET /api/users/directory） */
 export interface DirectoryUser {
-  id: number
+  id: string
   username: string
   displayName: string
 }
@@ -189,7 +189,7 @@ export function memberOf(ledger: Ledger, memberId: string | null): LedgerMember 
   return ledger.members.find((m) => m.id === memberId)
 }
 
-export function memberByUserId(ledger: Ledger, userId: number | undefined): LedgerMember | undefined {
+export function memberByUserId(ledger: Ledger, userId: string | undefined): LedgerMember | undefined {
   if (userId == null) return undefined
   return ledger.members.find((m) => m.userId === userId)
 }
@@ -361,7 +361,7 @@ const NO_PERMISSIONS: LedgerPermissions = {
 
 export function permissionsFor(
   ledger: Ledger | undefined,
-  userId: number | undefined,
+  userId: string | undefined,
   isSystemAdmin = false,
 ): LedgerPermissions {
   const member = ledger ? memberByUserId(ledger, userId) : undefined

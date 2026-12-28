@@ -6,7 +6,7 @@ export interface LedgerRow {
   name: string
   description: string
   color: string
-  created_by: number | null
+  created_by: string | null
   created_at: number
   updated_at: number
 }
@@ -15,7 +15,7 @@ export interface MemberRow {
   id: string
   ledger_id: string
   name: string
-  user_id: number | null
+  user_id: string | null
   role: LedgerRole
   permission: LedgerPermission
   joined_at: number
@@ -71,7 +71,7 @@ export interface UploadRow {
   type: string
   size: number
   path: string
-  uploaded_by: number | null
+  uploaded_by: string | null
   created_at: number
 }
 
@@ -87,7 +87,7 @@ export interface MemberJson {
   id: string
   name: string
   username?: string
-  userId?: number
+  userId?: string
   role: LedgerRole
   permission: LedgerPermission
   joinedAt: number

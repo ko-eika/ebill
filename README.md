@@ -145,6 +145,22 @@ npm start
 - **格式**：`<type>(<scope>): <subject>`；type 为 `feat` / `fix` / `refactor` / `style` / `docs` / `chore` / `test` / `perf`，`master` 必须带版本 scope（如 `feat(v0.1.0): 主题配色支持自定义颜色并持久化`），`preview` 至少带 type。
 - **版本与里程碑**：`vMAJOR.MINOR.PATCH[-alpha.N|-beta.N]`，与 `package.json` 的 `version` 一致；当前标签 `v0.1.0-alpha.1`、`v0.1.0-beta.1`、`v0.1.0-beta.2`、`v0.1.0`，里程碑内容与升级规则见 `CONTRIBUTING.md`。
 
+## 账本导入导出（.ebill）
+
+`.ebill` 是标准 ZIP 归档（含 `manifest.json`、`ledger.json`、`files/<sha256>` 附件），包含账本全部业务数据与附件原文件，可供桌面版 / 第三方工具直接读写，详见 [`docs/EBILLE_FORMAT.md`](docs/EBILLE_FORMAT.md)。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/ledgers/:id/export` | 导出账本为 `.ebill`（需登录且有账本读权限） |
+| POST | `/api/ledgers/import/plan?mode=new\|replace\|merge&targetLedgerId=...&bindMemberId=...` | 计算覆盖前/后差异与逐条建议决策（不写库） |
+| POST | `/api/ledgers/import?mode=new\|replace\|merge&targetLedgerId=...&bindMemberId=...` | 导入 `.ebill`（`application/octet-stream`，100MB 上限），`bindMemberId` 为导入文件中代表当前用户的成员 ID，可选 `X-Ebill-Decisions` 头提交逐条决策 |
+
+- 导入向导提供三步：选择文件 → 模式/目标 → **差异预览与逐条决策**（覆盖前/后统计、账目/结算/成员/分类/附件分栏对比、冲突高亮、逐条选「保留现有 / 采用导入 / 删除」），决策契约见 `docs/EBILLE_FORMAT.md`。
+
+- 导入模式：`new` 新建账本（当前导入人成为所有者）；`replace` 覆盖 / `merge` 合并，均只允许对**所有权属于当前用户**的账本执行。
+- 成员与系统账号的绑定属于本系统本地关系，不随文件自动迁移；其余导入成员默认不绑定账号。
+- 主键算法：`docs/ID_SPEC.md`（41 位时间戳 + 10 位机器号 + 12 位序列号，十进制字符串）。
+
 ## 认证接口
 
 | 方法 | 路径 | 说明 |
@@ -295,8 +311,8 @@ npm start
 
 **数据存储**
 
-- 账本 / 成员 / 分类 / 账目 / 转账 / 附件元数据存于 SQLite（`server/data/eika-bill.db`，迁移版本 8：账目 `payers` 列升级为付款明细 `[{ id, categoryId, memberId|null, amountCents, paidAt }]`，`bearer_ids` 列升级为承担明细 `[{ memberId, amountCents }]`，旧数据按原承担权重 / 付款权重自动拆分金额；v7 新增附件库与内容哈希），附件文件存于 `DATA_DIR/uploads/`
-- 新建账本仅创建账本本身与默认分类，不再预置演示账目；账本 id / 成员 id / 分类 id / 账目 id 均为 UUID 字符串
+- 账本 / 成员 / 分类 / 账目 / 转账 / 附件元数据存于 SQLite（`server/data/eika-bill.db`，迁移版本 9：账目 `payers` 列升级为付款明细 `[{ id, categoryId, memberId|null, amountCents, paidAt }]`，`bearer_ids` 列升级为承担明细 `[{ memberId, amountCents }]`，旧数据按原承担权重 / 付款权重自动拆分金额；v7 新增附件库与内容哈希），附件文件存于 `DATA_DIR/uploads/`
+- 新建账本仅创建账本本身与默认分类，不再预置演示账目；全部实体主键（含用户、账本、成员、分类、账目、转账、附件）均为雪花算法字符串 ID，见 `docs/ID_SPEC.md`
 - 迁移与旧原型 localStorage 数据互不影响（旧 `eb-mock-ledgers-*` 键不再使用）
 
 ## 外观设置（主题 / 语言）
@@ -324,4 +340,5 @@ npm start
 
 ## 后续
 
-- 可扩展：账目类型（收入）、邀请绑定用户的通知与接受流程、附件上传改用 multipart / 对象存储与孤儿文件清理、导入导出、统计图表增强、账本内按成员筛选等
+- 功能完善计划与优先级见 [`docs/FEATURE_PLAN.md`](docs/FEATURE_PLAN.md)（测试现状、待修复项与 `v0.2.0`–`v1.0.0` 里程碑规划）。
+- 可扩展：账目类型（收入）、邀请绑定用户的通知与接受流程、附件上传改用 multipart / 对象存储与孤儿文件清理、统计图表增强、账本内按成员筛选等

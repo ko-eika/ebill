@@ -26,7 +26,7 @@ const formRef = ref<FormInst | null>(null)
 const submitting = ref(false)
 
 const form = reactive({
-  userId: null as number | null,
+  userId: null as string | null,
 })
 
 const currentOwner = computed(() =>

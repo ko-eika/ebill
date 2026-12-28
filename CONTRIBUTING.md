@@ -71,7 +71,8 @@ style: 分类表单校验提示预留固定空间
 
 - 新增可单独交付的功能集 → 递增 `MINOR`（如 `v0.2.0-beta.1` → `v0.2.0`），并在 `package.json` / `package-lock.json` 同步 `version`。
 - 仅修复与微调 → 递增 `PATCH`（如 `v0.1.1`）；较大功能迭代先发 `alpha.N` / `beta.N` 再转正。
-- 数据库迁移须递增 `server/src/db.ts` 的 `user_version`，并在里程碑说明中标注迁移版本。
+- 数据库迁移须递增 `server/src/db.ts` 的 `user_version`，并在里程碑说明中标注迁移版本；主键与 ID 规则见 `docs/ID_SPEC.md`。
+- 变更 `.ebill` 导出结构时须递增 `docs/EBILLE_FORMAT.md` 中的 `formatVersion`，保证向后兼容或明确拒绝旧版本。
 - 不兼容的 schema / API 变更属于 `MAJOR` 或 `BREAKING CHANGE`，须在提交页脚注明。
 - 每个里程碑的最后一条提交与版本标签对应；里程碑内的所有提交使用同一个版本 scope。
 

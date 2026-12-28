@@ -1,7 +1,7 @@
 export type UserRole = 'admin' | 'user'
 
 export interface UserRow {
-  id: number
+  id: string
   username: string
   display_name: string
   password_hash: string
@@ -11,7 +11,7 @@ export interface UserRow {
 }
 
 export interface PublicUser {
-  id: number
+  id: string
   username: string
   displayName: string
   role: UserRole

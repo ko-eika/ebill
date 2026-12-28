@@ -31,7 +31,7 @@ const submitting = ref(false)
 
 const form = reactive({
   name: '',
-  userId: null as number | null,
+  userId: null as string | null,
   permission: 'write' as LedgerPermission,
 })
 

@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import { db } from '../db.js'
 import { ApiError } from '../errors.js'
+import { nextId } from '../snowflake.js'
 import { requireAuth } from '../auth/session.js'
 import type { UserRole } from '../auth/types.js'
 import {
@@ -44,14 +44,14 @@ export const ledgersRouter = Router()
 ledgersRouter.use(requireAuth)
 
 interface UserMini {
-  id: number
+  id: string
   username: string
   display_name: string
   role: UserRole
   is_active: number
 }
 
-function getActiveUserRow(userId: number): UserMini {
+function getActiveUserRow(userId: string): UserMini {
   const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
     | UserMini
     | undefined
@@ -134,7 +134,7 @@ ledgersRouter.post('/', (req, res) => {
   const user = req.user!
   const input = ledgerCreateSchema.parse(req.body)
   const now = Date.now()
-  const ledgerId = randomUUID()
+  const ledgerId = nextId()
   const count = (
     db.prepare('SELECT COUNT(*) AS count FROM ledgers').get() as { count: number }
   ).count
@@ -146,14 +146,14 @@ ledgersRouter.post('/', (req, res) => {
     ).run(ledgerId, input.name, input.description, color, user.id, now, now)
     db.prepare(
       "INSERT INTO ledger_members (id, ledger_id, name, user_id, role, permission, joined_at) VALUES (?, ?, ?, ?, 'owner', 'admin', ?)",
-    ).run(randomUUID(), ledgerId, user.displayName, user.id, now)
+    ).run(nextId(), ledgerId, user.displayName, user.id, now)
     const categories = input.defaultCategories?.length
       ? input.defaultCategories
       : DEFAULT_CATEGORIES
     for (const category of categories) {
       db.prepare(
         'INSERT INTO ledger_categories (id, ledger_id, name, color, icon, parent_id) VALUES (?, ?, ?, ?, ?, NULL)',
-      ).run(randomUUID(), ledgerId, category.name, category.color, category.icon ?? '')
+      ).run(nextId(), ledgerId, category.name, category.color, category.icon ?? '')
     }
   })()
 
@@ -211,7 +211,7 @@ ledgersRouter.post('/:id/members', (req, res) => {
   }
 
   const now = Date.now()
-  const memberId = randomUUID()
+  const memberId = nextId()
   const permission = boundUser ? input.permission : 'write'
   db.transaction(() => {
     db.prepare(
@@ -248,7 +248,7 @@ ledgersRouter.patch('/:id/members/:memberId', (req, res) => {
     throw new ApiError(400, 'INVALID_INPUT', '请输入成员名称')
   }
 
-  let nextUserId: number | null = member.user_id
+  let nextUserId: string | null = member.user_id
   if (input.userId === null) {
     nextUserId = null
   } else if (input.userId !== undefined) {
@@ -359,7 +359,7 @@ ledgersRouter.post('/:id/transfer-ownership', (req, res) => {
   db.transaction(() => {
     let target = findMemberByUserId(ledgerId, targetUser.id)
     if (!target) {
-      const targetId = randomUUID()
+      const targetId = nextId()
       db.prepare(
         `INSERT INTO ledger_members (id, ledger_id, name, user_id, role, permission, joined_at)
          VALUES (?, ?, ?, ?, 'member', 'admin', ?)`,
@@ -419,7 +419,7 @@ ledgersRouter.post('/:id/categories', (req, res) => {
   }
   assertSiblingNameFree(ledgerId, parentId, input.name)
 
-  const categoryId = randomUUID()
+  const categoryId = nextId()
   db.transaction(() => {
     db.prepare(
       'INSERT INTO ledger_categories (id, ledger_id, name, color, icon, parent_id) VALUES (?, ?, ?, ?, ?, ?)',
@@ -522,7 +522,7 @@ function buildBillFields(
       throw new ApiError(400, 'INVALID_INPUT', '请填写付款日期')
     }
     return {
-      id: randomUUID(),
+      id: nextId(),
       categoryId: entry.categoryId,
       memberId: entry.memberId ?? null,
       amountCents: toCents(entry.amount),
@@ -569,7 +569,7 @@ ledgersRouter.post('/:id/bills', (req, res) => {
   const input = billSchema.parse(req.body)
   const fields = buildBillFields(ledgerId, input)
   const now = Date.now()
-  const billId = randomUUID()
+  const billId = nextId()
   const createdBy = currentMemberId(ledgerId, req.user!)
 
   db.transaction(() => {
@@ -674,7 +674,7 @@ ledgersRouter.post('/:id/settlements', (req, res) => {
   const input = settlementSchema.parse(req.body)
   const fields = buildSettlementFields(ledgerId, input)
   const now = Date.now()
-  const settlementId = randomUUID()
+  const settlementId = nextId()
   const createdBy = currentMemberId(ledgerId, req.user!)
 
   db.transaction(() => {

@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { Router } from 'express'
 import { z } from 'zod'
 import { dataDir, db } from '../db.js'
 import { ApiError } from '../errors.js'
+import { nextId } from '../snowflake.js'
 import { requireAuth } from '../auth/session.js'
 
 export const uploadsRouter = Router()
@@ -49,7 +50,7 @@ uploadsRouter.post('/', (req, res) => {
   }
 
   mkdirSync(uploadsDir, { recursive: true })
-  const id = randomUUID()
+  const id = nextId()
   const type = input.type?.trim() || 'application/octet-stream'
   writeFileSync(path.join(uploadsDir, id), buffer)
   const sha256 = createHash('sha256').update(buffer).digest('hex')

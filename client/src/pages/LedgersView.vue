@@ -5,7 +5,9 @@ import { useRouter } from 'vue-router'
 import { useDialog, useMessage, type DropdownOption } from 'naive-ui'
 import { NGAvatarGroup } from 'naive-ui/generic'
 import LedgerFormModal from '@/components/ledger/LedgerFormModal.vue'
-import { MoreIcon, PlusIcon } from '@/components/icons'
+import ImportLedgerModal from '@/components/ledger/ImportLedgerModal.vue'
+import { MoreIcon, PlusIcon, UploadIcon } from '@/components/icons'
+import { exportLedger } from '@/api/ledgers'
 import { getApiErrorMessage } from '@/api/http'
 import { permissionsFor, type Ledger } from '@/mock/ledgers'
 import { useAuthStore } from '@/stores/auth'
@@ -27,6 +29,7 @@ void store.ensureInitialized()
 
 const showForm = ref(false)
 const editing = ref<Ledger | null>(null)
+const showImport = ref(false)
 
 const ledgers = computed(() =>
   [...store.myLedgers].sort((a, b) => b.updatedAt - a.updatedAt),
@@ -55,6 +58,7 @@ function cardMenu(ledger: Ledger): DropdownOption[] {
   if (permissions.canWrite) {
     options.push({ key: 'edit', label: t('ledgers.edit') })
   }
+  options.push({ key: 'export', label: t('ledgers.exportEbill') })
   if (permissions.isOwner || permissions.isSystemAdmin) {
     options.push({ key: 'delete', label: t('ledgers.delete') })
   }
@@ -62,7 +66,11 @@ function cardMenu(ledger: Ledger): DropdownOption[] {
 }
 
 function onCardMenu(key: string, ledger: Ledger) {
-  if (key === 'edit') {
+  if (key === 'export') {
+    void exportLedger(ledger.id, ledger.name).catch((error) =>
+      message.error(getApiErrorMessage(error, t('ledgers.exportFailed'))),
+    )
+  } else if (key === 'edit') {
     editing.value = ledger
     showForm.value = true
   } else if (key === 'delete') {
@@ -107,6 +115,10 @@ function onSaved(ledger: Ledger) {
         <h2>{{ t('ledgers.title') }}</h2>
         <p class="subtitle">{{ t('ledgers.subtitle') }}</p>
       </div>
+      <n-button secondary @click="showImport = true">
+        <template #icon><UploadIcon :size="16" /></template>
+        {{ t('ledgers.importEbill') }}
+      </n-button>
     </header>
 
     <n-alert v-if="store.loadError" type="error" :bordered="false">
@@ -246,6 +258,7 @@ function onSaved(ledger: Ledger) {
     </n-spin>
 
     <LedgerFormModal v-model:show="showForm" :ledger="editing" @saved="onSaved" />
+    <ImportLedgerModal v-model:show="showImport" />
   </div>
 </template>
 

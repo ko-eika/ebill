@@ -92,7 +92,7 @@ export interface LedgerAttachmentJoined extends LedgerAttachmentRow {
   upload_type: string
   upload_size: number
   upload_path: string
-  upload_uploaded_by: number | null
+  upload_uploaded_by: string | null
   upload_created_at: number
   upload_sha256: string | null
 }
@@ -310,7 +310,7 @@ export function isSystemAdmin(user: PublicUser): boolean {
 
 export function findMemberByUserId(
   ledgerId: string,
-  userId: number,
+  userId: string,
 ): MemberRow | undefined {
   return db
     .prepare('SELECT * FROM ledger_members WHERE ledger_id = ? AND user_id = ?')

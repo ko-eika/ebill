@@ -51,18 +51,18 @@ export const ledgerUpdateSchema = z.object({
 
 export const memberCreateSchema = z.object({
   name: z.string().trim().max(20, '成员名称最多 20 个字符').optional().default(''),
-  userId: z.number().int().positive().nullable().optional(),
+  userId: idSchema.nullable().optional(),
   permission: permissionSchema.optional().default('write'),
 })
 
 export const memberUpdateSchema = z.object({
   name: z.string().trim().max(20, '成员名称最多 20 个字符').optional(),
-  userId: z.number().int().positive().nullable().optional(),
+  userId: idSchema.nullable().optional(),
   permission: permissionSchema.optional(),
 })
 
 export const transferOwnershipSchema = z.object({
-  userId: z.number().int().positive('请选择用户'),
+  userId: idSchema,
 })
 
 // ---------- 分类 ----------

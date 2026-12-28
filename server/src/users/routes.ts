@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db.js'
+import { nextId } from '../snowflake.js'
 import { ApiError } from '../errors.js'
 import { hashPassword } from '../auth/password.js'
 import { requireAdmin, requireAuth } from '../auth/session.js'
@@ -15,7 +16,7 @@ usersRouter.get('/directory', requireAuth, (_req, res) => {
     .prepare(
       'SELECT id, username, display_name FROM users WHERE is_active = 1 ORDER BY id ASC',
     )
-    .all() as Array<{ id: number; username: string; display_name: string }>
+    .all() as Array<{ id: string; username: string; display_name: string }>
   res.json({
     users: rows.map((row) => ({
       id: row.id,
@@ -27,9 +28,9 @@ usersRouter.get('/directory', requireAuth, (_req, res) => {
 
 usersRouter.use(requireAuth, requireAdmin)
 
-const idSchema = z.coerce.number().int().positive()
+const idSchema = z.string().trim().min(1).max(64)
 
-function getUserRow(id: number): UserRow {
+function getUserRow(id: string): UserRow {
   const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
     | UserRow
     | undefined
@@ -83,12 +84,11 @@ usersRouter.post('/', async (req, res) => {
 
   let user: UserRow
   try {
-    const result = db
-      .prepare(
-        'INSERT INTO users (username, display_name, password_hash, role, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)',
-      )
-      .run(input.username, displayName, passwordHash, input.role, Date.now())
-    user = getUserRow(Number(result.lastInsertRowid))
+    const id = nextId()
+    db.prepare(
+      'INSERT INTO users (id, username, display_name, password_hash, role, is_active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)',
+    ).run(id, input.username, displayName, passwordHash, input.role, Date.now())
+    user = getUserRow(id)
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new ApiError(409, 'USERNAME_TAKEN', '用户名已存在')

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { allocateCents } from './ledgers/money.js'
+import { newSnowflakeGenerator } from './snowflake.js'
 
 export const dataDir = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -415,6 +416,412 @@ export function migrate(): void {
       }
       db.pragma('user_version = 8')
     })()
+  }
+
+  if (version < 9) {
+    // 自动备份迁移前数据库（含 WAL 内容由 SQLite 检查点合并到主文件）
+    db.pragma('wal_checkpoint(TRUNCATE)')
+    const backupPath = path.join(dataDir, `eika-bill.v8-backup-${Date.now()}.db`)
+    copyFileSync(dbPath, backupPath)
+
+    // 迁移期间使用严格递增的虚拟时钟，保证所有新旧 ID 不重复（同一毫秒 workerId=0 序列空间也不用等待）
+    let migrationClock = Date.now()
+    const gen = newSnowflakeGenerator(0, () => ++migrationClock)
+    const map = <T extends string | number | null>(table: string, idColumn: string): ((old: T) => T) => {
+      const tableMap = new Map<string, string>()
+      const rows = db.prepare(`SELECT ${idColumn} AS id FROM ${table}`).all() as Array<{ id: T }>
+      for (const row of rows) {
+        if (row.id === null) continue
+        tableMap.set(String(row.id), gen.nextId())
+      }
+      return ((old: T): T => {
+        if (old === null) return null as T
+        return (tableMap.get(String(old)) ?? String(old)) as T
+      }) as (old: T) => T
+    }
+
+    const mapUser = map<string>('users', 'id')
+    const mapLedger = map<string>('ledgers', 'id')
+    const mapMember = map<string>('ledger_members', 'id')
+    const mapCategory = map<string>('ledger_categories', 'id')
+    const mapBill = map<string>('bills', 'id')
+    const mapSettlement = map<string>('settlements', 'id')
+    const mapUpload = map<string>('uploads', 'id')
+    const mapFolder = map<string>('ledger_attachment_folders', 'id')
+
+    const parse = <T>(raw: string | null, fallback: T): T => {
+      if (!raw) return fallback
+      try {
+        return JSON.parse(raw) as T
+      } catch {
+        return fallback
+      }
+    }
+    const rewriteAttachmentIds = (raw: string): string => {
+      const list = parse<Array<{ id?: string }>>(raw, [])
+      if (!Array.isArray(list)) return '[]'
+      return JSON.stringify(list.map((a) => ({ ...a, id: a.id ? mapUpload(a.id) : a.id })))
+    }
+    const rewritePayers = (raw: string): string => {
+      const list = parse<
+        Array<{
+          id?: string
+          categoryId?: string
+          memberId?: string | null
+          amountCents?: number
+          paidAt?: string | null
+        }>
+      >(raw, [])
+      if (!Array.isArray(list)) return '[]'
+      return JSON.stringify(
+        list.map((p) => ({
+          id: gen.nextId(),
+          categoryId: p.categoryId ? mapCategory(p.categoryId) : p.categoryId,
+          memberId: p.memberId ? mapMember(p.memberId) : null,
+          amountCents: p.amountCents ?? 0,
+          paidAt: p.paidAt ?? null,
+        })),
+      )
+    }
+    const rewriteBearerIds = (raw: string): string => {
+      const list = parse<Array<{ memberId: string; amountCents: number }>>(raw, [])
+      if (!Array.isArray(list)) return '[]'
+      return JSON.stringify(
+        list.map((b) => ({ memberId: mapMember(b.memberId), amountCents: b.amountCents })),
+      )
+    }
+
+    db.pragma('foreign_keys = OFF')
+    try {
+      db.transaction(() => {
+        db.exec(`
+          CREATE TABLE users_new (
+            id TEXT PRIMARY KEY,
+            username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            display_name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            role TEXT NOT NULL DEFAULT 'user',
+            is_active INTEGER NOT NULL DEFAULT 1
+          );
+
+          CREATE TABLE sessions_new (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users_new(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+          );
+          CREATE INDEX idx_sessions_new_user_id ON sessions_new(user_id);
+          CREATE INDEX idx_sessions_new_expires_at ON sessions_new(expires_at);
+
+          CREATE TABLE ledgers_new (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL,
+            created_by TEXT NULL REFERENCES users_new(id) ON DELETE SET NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+          );
+
+          CREATE TABLE ledger_members_new (
+            id TEXT PRIMARY KEY,
+            ledger_id TEXT NOT NULL REFERENCES ledgers_new(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            user_id TEXT NULL REFERENCES users_new(id) ON DELETE SET NULL,
+            role TEXT NOT NULL DEFAULT 'member',
+            permission TEXT NOT NULL DEFAULT 'write',
+            joined_at INTEGER NOT NULL,
+            UNIQUE (ledger_id, user_id)
+          );
+          CREATE INDEX idx_ledger_members_new_ledger ON ledger_members_new(ledger_id);
+          CREATE INDEX idx_ledger_members_new_user ON ledger_members_new(user_id);
+
+          CREATE TABLE ledger_categories_new (
+            id TEXT PRIMARY KEY,
+            ledger_id TEXT NOT NULL REFERENCES ledgers_new(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            color TEXT NOT NULL,
+            icon TEXT NOT NULL DEFAULT '',
+            parent_id TEXT NULL REFERENCES ledger_categories_new(id) ON DELETE RESTRICT
+          );
+          CREATE INDEX idx_ledger_categories_new_ledger ON ledger_categories_new(ledger_id);
+
+          CREATE TABLE bills_new (
+            id TEXT PRIMARY KEY,
+            ledger_id TEXT NOT NULL REFERENCES ledgers_new(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            amount_cents INTEGER NOT NULL,
+            category_id TEXT NOT NULL REFERENCES ledger_categories_new(id) ON DELETE RESTRICT,
+            date TEXT NOT NULL,
+            payer_id TEXT NULL REFERENCES ledger_members_new(id) ON DELETE SET NULL,
+            paid_at TEXT NULL,
+            bearer_ids TEXT NOT NULL,
+            bearer_weights TEXT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            attachments TEXT NOT NULL DEFAULT '[]',
+            created_by TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            payer_ids TEXT NOT NULL DEFAULT '[]',
+            payer_weights TEXT NULL,
+            payers TEXT NOT NULL DEFAULT '[]'
+          );
+          CREATE INDEX idx_bills_new_ledger ON bills_new(ledger_id);
+
+          CREATE TABLE settlements_new (
+            id TEXT PRIMARY KEY,
+            ledger_id TEXT NOT NULL REFERENCES ledgers_new(id) ON DELETE CASCADE,
+            from_member_id TEXT NOT NULL REFERENCES ledger_members_new(id) ON DELETE CASCADE,
+            to_member_id TEXT NOT NULL REFERENCES ledger_members_new(id) ON DELETE CASCADE,
+            amount_cents INTEGER NOT NULL,
+            date TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            attachments TEXT NOT NULL DEFAULT '[]',
+            created_by TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+          );
+          CREATE INDEX idx_settlements_new_ledger ON settlements_new(ledger_id);
+
+          CREATE TABLE uploads_new (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            type TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            path TEXT NOT NULL,
+            uploaded_by TEXT NULL REFERENCES users_new(id) ON DELETE SET NULL,
+            created_at INTEGER NOT NULL,
+            sha256 TEXT NULL
+          );
+          CREATE INDEX idx_uploads_new_sha256 ON uploads_new(sha256);
+
+          CREATE TABLE ledger_attachment_folders_new (
+            id TEXT PRIMARY KEY,
+            ledger_id TEXT NOT NULL REFERENCES ledgers_new(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            UNIQUE (ledger_id, name)
+          );
+          CREATE INDEX idx_attachment_folders_new_ledger ON ledger_attachment_folders_new(ledger_id);
+
+          CREATE TABLE ledger_attachments_new (
+            ledger_id TEXT NOT NULL REFERENCES ledgers_new(id) ON DELETE CASCADE,
+            upload_id TEXT NOT NULL REFERENCES uploads_new(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            folder_id TEXT NULL REFERENCES ledger_attachment_folders_new(id) ON DELETE SET NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (ledger_id, upload_id)
+          );
+          CREATE INDEX idx_ledger_attachments_new_ledger ON ledger_attachments_new(ledger_id);
+          CREATE INDEX idx_ledger_attachments_new_folder ON ledger_attachments_new(folder_id);
+        `)
+
+        const insertUser = db.prepare(
+          `INSERT INTO users_new (id, username, display_name, password_hash, created_at, role, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM users').all() as Array<Record<string, unknown>>) {
+          insertUser.run(
+            mapUser(r.id as string),
+            r.username,
+            r.display_name,
+            r.password_hash,
+            r.created_at,
+            r.role ?? 'user',
+            r.is_active ?? 1,
+          )
+        }
+
+        const insertSession = db.prepare(
+          `INSERT INTO sessions_new (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM sessions').all() as Array<Record<string, unknown>>) {
+          insertSession.run(r.token_hash, mapUser(r.user_id as string), r.created_at, r.expires_at)
+        }
+
+        const insertLedger = db.prepare(
+          `INSERT INTO ledgers_new (id, name, description, color, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM ledgers').all() as Array<Record<string, unknown>>) {
+          insertLedger.run(
+            mapLedger(r.id as string),
+            r.name,
+            r.description ?? '',
+            r.color,
+            r.created_by == null ? null : mapUser(r.created_by as string),
+            r.created_at,
+            r.updated_at,
+          )
+        }
+
+        const insertMember = db.prepare(
+          `INSERT INTO ledger_members_new (id, ledger_id, name, user_id, role, permission, joined_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM ledger_members').all() as Array<Record<string, unknown>>) {
+          insertMember.run(
+            mapMember(r.id as string),
+            mapLedger(r.ledger_id as string),
+            r.name,
+            r.user_id == null ? null : mapUser(r.user_id as string),
+            r.role ?? 'member',
+            r.permission ?? 'write',
+            r.joined_at,
+          )
+        }
+
+        const insertCategory = db.prepare(
+          `INSERT INTO ledger_categories_new (id, ledger_id, name, color, icon, parent_id)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        const categoryRows = db.prepare('SELECT * FROM ledger_categories').all() as Array<
+          Record<string, unknown>
+        >
+        for (const r of categoryRows) {
+          insertCategory.run(
+            mapCategory(r.id as string),
+            mapLedger(r.ledger_id as string),
+            r.name,
+            r.color,
+            r.icon ?? '',
+            r.parent_id == null ? null : mapCategory(r.parent_id as string),
+          )
+        }
+
+        const insertBill = db.prepare(
+          `INSERT INTO bills_new (
+             id, ledger_id, title, amount_cents, category_id, date, payer_id, paid_at,
+             bearer_ids, bearer_weights, note, attachments, created_by, created_at, updated_at,
+             payer_ids, payer_weights, payers
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM bills').all() as Array<Record<string, unknown>>) {
+          insertBill.run(
+            mapBill(r.id as string),
+            mapLedger(r.ledger_id as string),
+            r.title,
+            r.amount_cents,
+            mapCategory(r.category_id as string),
+            r.date,
+            r.payer_id == null ? null : mapMember(r.payer_id as string),
+            r.paid_at ?? null,
+            rewriteBearerIds((r.bearer_ids as string) ?? '[]'),
+            r.bearer_weights ?? null,
+            r.note ?? '',
+            rewriteAttachmentIds((r.attachments as string) ?? '[]'),
+            mapMember(r.created_by as string),
+            r.created_at,
+            r.updated_at,
+            (r.payer_ids as string) ?? '[]',
+            r.payer_weights ?? null,
+            rewritePayers((r.payers as string) ?? '[]'),
+          )
+        }
+
+        const insertSettlement = db.prepare(
+          `INSERT INTO settlements_new (
+             id, ledger_id, from_member_id, to_member_id, amount_cents, date,
+             note, attachments, created_by, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM settlements').all() as Array<Record<string, unknown>>) {
+          insertSettlement.run(
+            mapSettlement(r.id as string),
+            mapLedger(r.ledger_id as string),
+            mapMember(r.from_member_id as string),
+            mapMember(r.to_member_id as string),
+            r.amount_cents,
+            r.date,
+            r.note ?? '',
+            rewriteAttachmentIds((r.attachments as string) ?? '[]'),
+            mapMember(r.created_by as string),
+            r.created_at,
+            r.updated_at,
+          )
+        }
+
+        const uploadsDir = path.join(dataDir, 'uploads')
+        const insertUpload = db.prepare(
+          `INSERT INTO uploads_new (id, name, type, size, path, uploaded_by, created_at, sha256)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        const uploadRows = db.prepare('SELECT * FROM uploads').all() as Array<Record<string, unknown>>
+        for (const r of uploadRows) {
+          const newId = mapUpload(r.id as string)
+          const oldName = (r.path as string) || (r.id as string)
+          const oldFile = path.join(uploadsDir, path.basename(oldName))
+          const newFile = path.join(uploadsDir, newId)
+          if (existsSync(oldFile) && oldFile !== newFile) {
+            renameSync(oldFile, newFile)
+          }
+          insertUpload.run(
+            newId,
+            r.name,
+            r.type,
+            r.size,
+            newId,
+            r.uploaded_by == null ? null : mapUser(r.uploaded_by as string),
+            r.created_at,
+            r.sha256 ?? null,
+          )
+        }
+
+        const insertFolder = db.prepare(
+          `INSERT INTO ledger_attachment_folders_new (id, ledger_id, name, created_at)
+           VALUES (?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM ledger_attachment_folders').all() as Array<
+          Record<string, unknown>
+        >) {
+          insertFolder.run(
+            mapFolder(r.id as string),
+            mapLedger(r.ledger_id as string),
+            r.name,
+            r.created_at,
+          )
+        }
+
+        const insertLa = db.prepare(
+          `INSERT INTO ledger_attachments_new
+             (ledger_id, upload_id, name, folder_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        for (const r of db.prepare('SELECT * FROM ledger_attachments').all() as Array<
+          Record<string, unknown>
+        >) {
+          insertLa.run(
+            mapLedger(r.ledger_id as string),
+            mapUpload(r.upload_id as string),
+            r.name,
+            r.folder_id == null ? null : mapFolder(r.folder_id as string),
+            r.created_at,
+            r.updated_at,
+          )
+        }
+
+        for (const table of [
+          'ledger_attachments',
+          'ledger_attachment_folders',
+          'uploads',
+          'settlements',
+          'bills',
+          'ledger_categories',
+          'ledger_members',
+          'ledgers',
+          'sessions',
+          'users',
+        ]) {
+          db.exec(`DROP TABLE ${table}`)
+          db.exec(`ALTER TABLE ${table}_new RENAME TO ${table}`)
+        }
+        db.pragma('user_version = 9')
+      })()
+    } finally {
+      db.pragma('foreign_keys = ON')
+    }
   }
 
   // 顺带清理过期会话，避免表无限增长

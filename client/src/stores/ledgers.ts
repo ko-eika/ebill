@@ -30,7 +30,7 @@ export interface LedgerInput {
 export interface MemberInput {
   name: string
   /** 绑定的系统用户 id（null / 省略 = 仅账本成员，不绑定账号） */
-  userId?: number | null
+  userId?: string | null
   permission: LedgerPermission
 }
 
@@ -77,7 +77,7 @@ export const useLedgerStore = defineStore('ledgers', () => {
   const directory = ref<DirectoryUser[]>([])
 
   let loadPromise: Promise<void> | null = null
-  let loadedUserId: number | null = null
+  let loadedUserId: string | null = null
   let directoryPromise: Promise<DirectoryUser[]> | null = null
 
   /** 账号切换 / 退出登录时清空缓存 */

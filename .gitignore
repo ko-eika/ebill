@@ -16,6 +16,9 @@ server/data/
 *.db-shm
 *.db-wal
 
+# 工具临时文件
+.zcode/
+
 # 日志
 *.log
 npm-debug.log*

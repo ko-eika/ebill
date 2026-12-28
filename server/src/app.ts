@@ -8,6 +8,7 @@ import { attachUser } from './auth/session.js'
 import { db } from './db.js'
 import { errorHandler } from './errors.js'
 import { ledgerAttachmentsRouter } from './ledgers/attachments.js'
+import { ebillRouter } from './ledgers/ebill.js'
 import { ledgersRouter } from './ledgers/routes.js'
 import { uploadsRouter } from './uploads/routes.js'
 import { usersRouter } from './users/routes.js'
@@ -39,6 +40,7 @@ export function createApp(): Express {
   app.use('/api/auth', authRouter)
   app.use('/api/users', usersRouter)
   app.use('/api/ledgers', ledgerAttachmentsRouter)
+  app.use('/api/ledgers', ebillRouter)
   app.use('/api/ledgers', ledgersRouter)
   app.use('/api/uploads', uploadsRouter)
 

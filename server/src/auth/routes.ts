@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db.js'
+import { nextId } from '../snowflake.js'
 import { ApiError } from '../errors.js'
 import { hashPassword, verifyPassword } from './password.js'
 import { clearSession, createSession, requireAuth } from './session.js'
@@ -36,15 +37,12 @@ authRouter.post('/setup', async (req, res) => {
       throw new ApiError(409, 'ALREADY_INITIALIZED', '账号已创建，请直接登录')
     }
 
-    const result = db
-      .prepare(
-        "INSERT INTO users (username, display_name, password_hash, role, is_active, created_at) VALUES (?, ?, ?, 'admin', 1, ?)",
-      )
-      .run(input.username, displayName, passwordHash, Date.now())
+    const id = nextId()
+    db.prepare(
+      "INSERT INTO users (id, username, display_name, password_hash, role, is_active, created_at) VALUES (?, ?, ?, ?, 'admin', 1, ?)",
+    ).run(id, input.username, displayName, passwordHash, Date.now())
 
-    return db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(Number(result.lastInsertRowid)) as UserRow
+    return db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow
   })()
 
   createSession(res, user.id)

@@ -19,7 +19,7 @@ export async function createUser(input: {
 }
 
 export async function updateUser(
-  id: number,
+  id: string,
   input: { displayName?: string; role?: UserRole; isActive?: boolean },
 ): Promise<ManagedUser> {
   const { data } = await http.patch<{ user: ManagedUser }>(
@@ -30,12 +30,12 @@ export async function updateUser(
 }
 
 export async function resetUserPassword(
-  id: number,
+  id: string,
   password: string,
 ): Promise<void> {
   await http.post(`/users/${id}/reset-password`, { password })
 }
 
-export async function deleteUser(id: number): Promise<void> {
+export async function deleteUser(id: string): Promise<void> {
   await http.delete(`/users/${id}`)
 }

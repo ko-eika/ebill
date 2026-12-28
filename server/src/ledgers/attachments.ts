@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Router } from 'express'
 import { z } from 'zod'
 import { db, dataDir } from '../db.js'
 import { ApiError } from '../errors.js'
+import { nextId } from '../snowflake.js'
 import { requireAuth } from '../auth/session.js'
 import {
   getLedgerAttachmentWithUpload,
@@ -187,7 +188,7 @@ ledgerAttachmentsRouter.post('/:id/attachments', (req, res) => {
   }
 
   mkdirSync(uploadsDir, { recursive: true })
-  const id = randomUUID()
+  const id = nextId()
   const type = input.type?.trim() || 'application/octet-stream'
   const now = Date.now()
   writeFileSync(path.join(uploadsDir, id), buffer)
@@ -296,7 +297,7 @@ ledgerAttachmentsRouter.post('/:id/attachment-folders', (req, res) => {
   if (duplicate) {
     throw new ApiError(400, 'FOLDER_NAME_EXISTS', '已存在同名文件夹')
   }
-  const id = randomUUID()
+  const id = nextId()
   const now = Date.now()
   db.prepare(
     'INSERT INTO ledger_attachment_folders (id, ledger_id, name, created_at) VALUES (?, ?, ?, ?)',

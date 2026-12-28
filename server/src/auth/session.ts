@@ -23,7 +23,7 @@ function readSessionToken(req: Request): string | undefined {
   return req.cookies?.[SESSION_COOKIE]
 }
 
-export function createSession(res: Response, userId: number): void {
+export function createSession(res: Response, userId: string): void {
   const token = randomBytes(32).toString('base64url')
   const now = Date.now()
 
