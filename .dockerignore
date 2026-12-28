@@ -1,20 +1,35 @@
-.git
+# 构建产物与本地产物（镜像内会重新构建）
+target/
+web/node_modules/
+web/dist/
+image/
+
+# VCS / 工具
+.git/
 .gitignore
-.zcode
-node_modules
-**/node_modules
-**/dist
-server/target
-server/data
-client/.vscode
-docs
-scripts
-*.log
+.zcode/
+.DS_Store
+
+# 密钥与本地配置（不要打进镜像）
+.env
+.env.*
+!.env.example
+
+# 运行时数据与导出文件
+data/
 *.db
 *.db-shm
 *.db-wal
+*.ebill
+*.log
+
+# 文档与测试辅助（无需进构建上下文）
+*.md
+docs/
+
+# 不参与构建的本地缓存
+.cargo-test-cache
+.npm-test-cache
 Dockerfile
 Dockerfile.*
 .dockerignore
-.cargo-test-cache
-.npm-test-cache

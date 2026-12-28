@@ -1,0 +1,47 @@
+# EikaBill 开发踩坑与长期约束
+
+> 只记录长期有效、容易再次踩到的坑与实现约束；当前进度/验证证据见 [PROGRESS.md](./PROGRESS.md)，完整规则见 [STANDARDS.md](./STANDARDS.md)。
+
+## 构建与工程
+
+- **前端必须先构建**：`web/dist` 由根 `build.rs` 编译期内嵌进 Rust 二进制。改了前端却没 `cd web && npm run build`，Rust 编出来的仍是旧页面；构建时找不到 `web/dist/index.html` 会 panic。
+- **npm 脚本只在前端目录**：根目录已无 `package.json` / workspaces；`web/package.json` 的 `typecheck` / `build` 只处理前端，后端一律在仓库根用 `cargo`。`web/package-lock.json` 含跨平台可选包（如 `@rolldown/binding-linux-*`），如出现无关大改，先确认是否本机 npm 版本重写造成，不要随手提交。
+- **Rust 测试需要前端产物**：`cargo test` 前先 `cd web && npm run build`，确保 `web/dist` 存在且不是旧版本。
+- **镜像构建顺序**：Dockerfile 三阶段（node 24 构建 `web/` → rust 编译根 crate 内嵌二进制 → debian-slim 运行），运行镜像只保留二进制，不含源码/Node。
+- **部署前缀 `BASE_PATH`**：默认 `/ebill`，前端构建用相对 base + 后端注入 `<base href="/ebill/">`，API 在 `/ebill/api/*`、Cookie Path 为 `/ebill`；`BASE_PATH=/` 时挂根路径（`/api/*`），根路径始终保留 `GET /api/health`。反向代理必须**原样转发整个 `/ebill/`（含 `/ebill/api/*`）且 `proxy_pass` 结尾不要加 `/`**；只代理页面而不保留前缀会导致登录/接口 404。
+
+## 数据库与 Rust 后端
+
+- **rusqlite 锁**：连接是 `Arc<Mutex<Connection>>`；不要在持锁期间做 ZIP 解压/压缩、scrypt、文件流等重活（放 `spawn_blocking` 并在锁外完成）；锁中毒用 `unwrap_or_else(|e| e.into_inner())`。
+- **schema v9 无自动迁移**：`db.rs` 通过 `include_str!("../migrations/0001_baseline_v9.sql")` 初始化 v9 基线，`user_version < 9` 直接拒绝启动并提示先用 v0.2.0（Node 版）迁移；改 schema 必须递增 `user_version` 并写增量逻辑/测试，不要改 `0001_baseline_v9.sql` 的语义。
+- **scrypt 兼容**：`scrypt$<salt base64url>$<hash base64url>`（N=16384,r=8,p=1,keylen=64，base64url 无填充）必须保持与 Node 夹具兼容；测试里有固定夹具，别改参数。
+- **雪花 ID**：十进制字符串（41 位毫秒时间戳自 2020-01-01 + 10 位 `SNOWFLAKE_WORKER_ID` + 12 位序列）；时钟回拨最多等 2 秒；多实例必须不同 worker id；导入 `.ebill` 时所有实体重新分配本系统雪花 ID。
+- **金额**：库内一律「分」整数；最大余数法分摊保证合计精确（`money.rs::allocateCents`）；接口以元传输，前端显示两位小数；不要引入浮点金额运算。
+- **`.ebill` 导入决策**：matched 行必须同时登记 `incoming:<i>` 与 `existing:<id>` 映射；保留/覆盖/删除决策要同步维护实体映射，否则引用会缺失；`replace` 下仅现有记录默认建议 `drop`、`merge` 默认 `keep`；保留的账目若引用被删成员/分类/附件必须拒绝并给明确提示。
+- **导入事务与临时文件**：导出先写临时 `.ebill` 再流式响应并清理；导入先落临时文件再解析；数据库写入与决策应用走事务，失败回滚并清理临时文件。
+- **所有权绑定唯一约束**：`ledger_members(ledger_id, user_id)` 唯一；绑定新所有者时先插入再原子切换，清理其他成员的 owner 角色和同用户绑定，否则 409/500。
+- **权限失败语义**：非成员访问账本返回 404 `LEDGER_NOT_FOUND`（不泄露存在性）；权限不足返回 403 `FORBIDDEN`；导入接口对非所有者目标按历史行为返回 400，不要"顺手统一"成 403 破坏存量契约。
+- **API 对照脚本**：`web/scripts/api-parity.mjs`（`cd web && npm run test:parity`）依赖隔离副本 `TEST_DB` 与 `BASE`，不要指向真实 `data/`；脚本 106 项断言覆盖导入/导出/权限边界。
+- **静态资源**：`src/embedded.rs` 负责内嵌资源与缓存头（`/assets/*` 长缓存，`index.html` 不缓存）；新增静态路径需同时更新路由与缓存策略。
+
+## 前端（Vue / Naive UI）
+
+- **组件自动引入只覆盖模板**：模板里写 `<n-card>` 自动解析；`h()` 渲染函数里用到的组件、`useMessage/useDialog/useNotification`、`FormRules/FormInst` 必须手动从 `naive-ui` import；`components.d.ts` 生成入库、不要手改。
+- **中文输入法回车**：账目/表单输入用 IME 选词回车不能触发提交——判断 `e.isComposing` 或监听 composition 事件；项目已有全局与页面级处理，沿用不要绕过。
+- **NLayout 滚动**：`n-layout` 内部 `.n-layout-scroll-container` 需要 `height:100%` 且父级 flex 列，否则整页滚动或高度异常；账本详情页宽屏是固定统计区 + 时间线内部滚动。
+- **NInputNumber 可空**：绑定值类型 `number | null`，清空后直接 `.toFixed()` 会报错；提交前判空。
+- **NList 行内操作**：`#suffix` 容易被主内容压扁，行内操作优先整行 flex + 固定 `flex-shrink:0`（`.row-actions` 规范）。
+- **Naive 浮层与样式**：主题统一经 `themeOverridesFor()` / `cssVarsFor()`，不要用 `:deep` 覆盖 Naive 内部类改颜色；`NDataTable`/弹窗等浮层在窄屏需测横向滚动/全屏；下拉/popconfirm 用真实鼠标事件测试（无头 Chrome 需 `--no-sandbox`）。
+- **主题切换**：`theme.ts` + `style.css` 默认变量 + `index.html` 内联防闪烁脚本三者保持一致；改色只动 `theme.ts` 与默认变量，组件只消费 `var(--eb-*)` / `var(--n-*)`。
+- **i18n**：`zh-CN.ts` 与 `en.ts` 键结构必须对等；新增文案同时补两种语言，否则缺键回退/编译报错；日期/金额格式化跟随 locale 但不能改变接口数值。
+- **类型位置**：目前实体/权限/分摊类型大量在 `web/src/mock/ledgers.ts`，`web/src/api/*.ts` 也各有一份；改动接口字段时全局搜引用同步（整改目标是集中 `api/types.ts`）。
+- **大列表**：差异预览全量渲染 DOM，账目上千会卡（已知待改进）；列表类新功能优先分页/虚拟列表。
+- **图片/附件预览**：上传走 base64 JSON（≤10MB），图片用 `NImage`、PDF 内嵌、文本直读、其他走深色预览面板；附件 URL 需登录会话才能打开（新窗口打开依赖 Cookie）。
+
+## 测试与本机环境
+
+- **测试隔离**：后端测试用临时 `DATA_DIR`（不要碰 `data/`）；回归脚本用独立副本库与独立端口。
+- **本地开发路径**：先 `cd web && npm run build`，再 `cargo run --release`（后端 3000，默认 `BASE_PATH=/ebill`）+ `cd web && npm run dev`（前端 http://localhost:5173/ebill/，Vite 把 `/ebill/api` 代理到 3000）；首次创建账号自动成为管理员。需要根路径联调时后端用 `BASE_PATH=/ cargo run --release`。
+- **数据目录默认值**：`DATA_DIR` 未设置时默认仓库根下 `data/`（已从 `server/data` 调整）；旧的本地数据需显式 `DATA_DIR=...` 或手动移动目录。
+- **Node 版本**：本机 Node 在 `~/.local/bin`（非 brew 安装），如命令找不到先确认 `PATH`。
+- **No Docker 本机**：本机 macOS 无 Docker 时无法本地验证 `docker build`；只改文档/代码时不要声称镜像已验证，部署验证需在有 Docker 的宿主机进行并回写 `PROGRESS.md`。

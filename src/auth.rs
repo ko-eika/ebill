@@ -1,0 +1,463 @@
+use axum::body::Bytes;
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::Extension;
+use base64::Engine as _;
+use rand::Rng;
+use rusqlite::{params, Connection, OptionalExtension};
+use scrypt::{scrypt, Params};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::error::{ApiError, ApiResult};
+use crate::models::{PublicUser, UserRow};
+use crate::state::AppState;
+use crate::util::{hex_encode, iso_from_ms, now_ms, sha256_hex};
+
+pub const SESSION_COOKIE: &str = "eikabill_session";
+const SESSION_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+#[derive(Debug, Clone)]
+pub struct AuthUser(pub Option<PublicUser>);
+
+impl AuthUser {
+    pub fn require(&self) -> ApiResult<PublicUser> {
+        self.0.clone().ok_or_else(ApiError::unauthorized)
+    }
+
+    pub fn require_admin(&self) -> ApiResult<PublicUser> {
+        let user = self.require()?;
+        if user.role != "admin" {
+            return Err(ApiError::forbidden("需要管理员权限"));
+        }
+        Ok(user)
+    }
+}
+
+pub async fn attach_user(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let token = read_session_token(req.headers());
+    let user = token.and_then(|t| {
+        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        resolve_session(&conn, &t)
+    });
+    req.extensions_mut().insert(AuthUser(user));
+    next.run(req).await
+}
+
+pub fn read_session_token(headers: &HeaderMap) -> Option<String> {
+    for value in headers.get_all(header::COOKIE).iter() {
+        if let Ok(raw) = value.to_str() {
+            for part in raw.split(';') {
+                if let Some((k, v)) = part.trim().split_once('=') {
+                    if k.trim() == SESSION_COOKIE {
+                        return Some(v.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 会话 Cookie 的 `Path`：根路径部署用 `/`，子路径部署（`BASE_PATH`）用前缀本身，
+/// 避免与同一域名下其它应用共享会话 Cookie。
+pub fn cookie_path(base_path: &str) -> &str {
+    if base_path.is_empty() { "/" } else { base_path }
+}
+
+fn cookie_attrs(secure: bool, base_path: &str) -> String {
+    let mut attrs = format!("Path={}; HttpOnly; SameSite=Lax", cookie_path(base_path));
+    if secure {
+        attrs.push_str("; Secure");
+    }
+    attrs
+}
+
+pub fn create_session(conn: &Connection, user_id: &str, secure: bool, base_path: &str) -> ApiResult<String> {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        params![sha256_hex(token.as_bytes()), user_id, now, now + SESSION_TTL_MS],
+    )?;
+    Ok(format!(
+        "{SESSION_COOKIE}={token}; Max-Age={}; {}",
+        SESSION_TTL_MS / 1000,
+        cookie_attrs(secure, base_path)
+    ))
+}
+
+pub fn clear_session(conn: &Connection, headers: &HeaderMap, secure: bool, base_path: &str) -> ApiResult<String> {
+    if let Some(token) = read_session_token(headers) {
+        let _ = conn.execute(
+            "DELETE FROM sessions WHERE token_hash = ?1",
+            params![sha256_hex(token.as_bytes())],
+        );
+    }
+    Ok(format!(
+        "{SESSION_COOKIE}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; {}",
+        cookie_attrs(secure, base_path)
+    ))
+}
+
+pub fn resolve_session(conn: &Connection, token: &str) -> Option<PublicUser> {
+    let token_hash = sha256_hex(token.as_bytes());
+    let row = conn
+        .query_row(
+            "SELECT u.id, u.username, u.display_name, u.password_hash, u.role, u.is_active, u.created_at, s.expires_at
+             FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1 AND u.is_active = 1",
+            params![token_hash],
+            |row| {
+                Ok((
+                    UserRow {
+                        id: row.get(0)?,
+                        username: row.get(1)?,
+                        display_name: row.get(2)?,
+                        password_hash: row.get(3)?,
+                        role: row.get(4)?,
+                        is_active: row.get(5)?,
+                        created_at: row.get(6)?,
+                    },
+                    row.get::<_, i64>(7)?,
+                ))
+            },
+        )
+        .optional()
+        .ok()
+        .flatten();
+    match row {
+        Some((user, expires_at)) => {
+            if expires_at <= now_ms() {
+                let _ = conn.execute("DELETE FROM sessions WHERE token_hash = ?1", params![token_hash]);
+                None
+            } else {
+                Some(user.to_public())
+            }
+        }
+        None => None,
+    }
+}
+
+// ---------- 密码哈希（与 Node crypto.scrypt 参数一致） ----------
+
+fn scrypt_params() -> Params {
+    Params::new(14, 8, 1).expect("valid scrypt params")
+}
+
+pub fn hash_password(password: &str) -> ApiResult<String> {
+    let mut salt = [0u8; 16];
+    rand::rng().fill_bytes(&mut salt);
+    let mut out = [0u8; 64];
+    scrypt(password.as_bytes(), &salt, &scrypt_params(), &mut out)
+        .map_err(|_| ApiError::internal())?;
+    let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    Ok(format!("scrypt${}${}", engine.encode(salt), engine.encode(out)))
+}
+
+pub fn verify_password(password: &str, stored: &str) -> bool {
+    let parts: Vec<&str> = stored.split('$').collect();
+    if parts.len() < 3 || parts[0] != "scrypt" {
+        return false;
+    }
+    let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let salt = match engine.decode(parts[1]) {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+    let expected = match engine.decode(parts[2]) {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+    if expected.is_empty() {
+        return false;
+    }
+    let mut out = vec![0u8; expected.len()];
+    if scrypt(password.as_bytes(), &salt, &scrypt_params(), &mut out).is_err() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in out.iter().zip(expected.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+pub fn json_response(status: u16, body: &Value, set_cookie: Option<String>) -> Response {
+    let mut builder = Response::builder()
+        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(cookie) = set_cookie {
+        builder = builder.header(header::SET_COOKIE, cookie);
+    }
+    let payload = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
+    builder
+        .body(axum::body::Body::from(payload))
+        .unwrap_or_else(|_| ApiError::internal().into_response())
+}
+
+pub fn iso_now_header() -> String {
+    crate::util::now_iso()
+}
+
+// ---------- 请求体 ----------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupReq {
+    username: String,
+    display_name: Option<String>,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileReq {
+    display_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangePasswordReq {
+    current_password: String,
+    new_password: String,
+}
+
+// ---------- 路由处理 ----------
+
+pub async fn auth_status(State(state): State<AppState>) -> ApiResult<Response> {
+    let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+    Ok(json_response(200, &json!({ "initialized": count > 0 }), None))
+}
+
+pub async fn auth_setup(State(state): State<AppState>, body: Bytes) -> ApiResult<Response> {
+    let input: SetupReq = crate::validation::parse_json(&body)?;
+    let username = crate::validation::validate_username(&input.username)?;
+    let password = input.password;
+    crate::validation::validate_password(&password, "password")?;
+    let display_name = match input.display_name {
+        Some(name) => crate::validation::validate_display_name(&name, "displayName")?,
+        None => username.clone(),
+    };
+    let password_hash = tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    let now = now_ms();
+    let id = state.next_id()?;
+    let cookie;
+    {
+        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+        if count > 0 {
+            return Err(ApiError::new(409, "ALREADY_INITIALIZED", "账号已创建，请直接登录"));
+        }
+        conn.execute(
+            "INSERT INTO users (id, username, display_name, password_hash, role, is_active, created_at)
+             VALUES (?1, ?2, ?3, ?4, 'admin', 1, ?5)",
+            params![id, username, display_name, password_hash, now],
+        )?;
+        cookie = create_session(&conn, &id, state.cookie_secure, &state.base_path)?;
+    }
+    let user = UserRow {
+        id,
+        username,
+        display_name,
+        password_hash: String::new(),
+        role: "admin".to_string(),
+        is_active: 1,
+        created_at: now,
+    };
+    Ok(json_response(201, &json!({ "user": user.to_public() }), Some(cookie)))
+}
+
+pub async fn auth_login(State(state): State<AppState>, body: Bytes) -> ApiResult<Response> {
+    let input: LoginReq = crate::validation::parse_json(&body)?;
+    let username = input.username.trim().to_string();
+    if username.is_empty() {
+        return Err(ApiError::validation("username", "请输入用户名"));
+    }
+    if input.password.is_empty() {
+        return Err(ApiError::validation("password", "请输入密码"));
+    }
+    let user = {
+        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT id, username, display_name, password_hash, role, is_active, created_at FROM users WHERE username = ?1",
+            params![username],
+            map_user_row,
+        )
+        .optional()?
+    };
+    let password = input.password;
+    let valid = match &user {
+        Some(u) => {
+            let hash = u.password_hash.clone();
+            tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+                .await
+                .map_err(|_| ApiError::internal())?
+        }
+        None => false,
+    };
+    let user = match user {
+        Some(u) if valid => u,
+        _ => return Err(ApiError::new(401, "INVALID_CREDENTIALS", "用户名或密码错误")),
+    };
+    if user.is_active != 1 {
+        return Err(ApiError::new(403, "ACCOUNT_DISABLED", "账号已停用，请联系管理员"));
+    }
+    let cookie = {
+        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        create_session(&conn, &user.id, state.cookie_secure, &state.base_path)?
+    };
+    Ok(json_response(200, &json!({ "user": user.to_public() }), Some(cookie)))
+}
+
+pub async fn auth_logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let cookie = {
+        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        clear_session(&conn, &headers, state.cookie_secure, &state.base_path)?
+    };
+    Ok(json_response(200, &json!({ "ok": true }), Some(cookie)))
+}
+
+pub async fn auth_me(Extension(auth): Extension<AuthUser>) -> ApiResult<Response> {
+    let user = auth.require()?;
+    Ok(json_response(200, &json!({ "user": user }), None))
+}
+
+pub async fn auth_update_me(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let input: ProfileReq = crate::validation::parse_json(&body)?;
+    let display_name = crate::validation::validate_display_name(&input.display_name, "displayName")?;
+    let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute(
+        "UPDATE users SET display_name = ?1 WHERE id = ?2",
+        params![display_name, user.id],
+    )?;
+    let row = conn.query_row(
+        "SELECT id, username, display_name, password_hash, role, is_active, created_at FROM users WHERE id = ?1",
+        params![user.id],
+        map_user_row,
+    )?;
+    Ok(json_response(200, &json!({ "user": row.to_public() }), None))
+}
+
+pub async fn auth_change_password(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let input: ChangePasswordReq = crate::validation::parse_json(&body)?;
+    if input.current_password.is_empty() {
+        return Err(ApiError::validation("currentPassword", "请输入当前密码"));
+    }
+    crate::validation::validate_password(&input.new_password, "newPassword")?;
+    let row = {
+        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT id, username, display_name, password_hash, role, is_active, created_at FROM users WHERE id = ?1",
+            params![user.id],
+            map_user_row,
+        )?
+    };
+    let current = input.current_password.clone();
+    let stored = row.password_hash.clone();
+    let valid = tokio::task::spawn_blocking(move || verify_password(&current, &stored))
+        .await
+        .map_err(|_| ApiError::internal())?;
+    if !valid {
+        return Err(ApiError::new(400, "INVALID_CURRENT_PASSWORD", "当前密码不正确"));
+    }
+    let new_password = input.new_password;
+    let new_hash = tokio::task::spawn_blocking(move || hash_password(&new_password))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    let cookie = {
+        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "UPDATE users SET password_hash = ?1 WHERE id = ?2",
+            params![new_hash, user.id],
+        )?;
+        conn.execute("DELETE FROM sessions WHERE user_id = ?1", params![user.id])?;
+        create_session(&conn, &user.id, state.cookie_secure, &state.base_path)?
+    };
+    let _ = headers;
+    Ok(json_response(200, &json!({ "ok": true }), Some(cookie)))
+}
+
+pub fn map_user_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
+    Ok(UserRow {
+        id: row.get(0)?,
+        username: row.get(1)?,
+        display_name: row.get(2)?,
+        password_hash: row.get(3)?,
+        role: row.get(4)?,
+        is_active: row.get(5)?,
+        created_at: row.get(6)?,
+    })
+}
+
+pub fn map_user_row_full(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
+    // SELECT * FROM users 列顺序：id, username, display_name, password_hash, created_at, role, is_active
+    Ok(UserRow {
+        id: row.get(0)?,
+        username: row.get(1)?,
+        display_name: row.get(2)?,
+        password_hash: row.get(3)?,
+        created_at: row.get(4)?,
+        role: row.get(5)?,
+        is_active: row.get(6)?,
+    })
+}
+
+#[allow(dead_code)]
+pub fn user_public_simple(u: &UserRow) -> PublicUser {
+    let mut p = u.to_public();
+    p.created_at = iso_from_ms(u.created_at);
+    p
+}
+
+#[allow(dead_code)]
+fn _unused_hex() -> String {
+    hex_encode(&[])
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+
+    #[test]
+    fn cookie_path_follows_base_path() {
+        assert_eq!(cookie_path(""), "/");
+        assert_eq!(cookie_path("/ebill"), "/ebill");
+        let root = cookie_attrs(false, "");
+        assert!(root.contains("Path=/;"));
+        let scoped = cookie_attrs(true, "/ebill");
+        assert!(scoped.contains("Path=/ebill;"));
+        assert!(scoped.contains("; Secure"));
+    }
+}

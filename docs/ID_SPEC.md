@@ -34,7 +34,7 @@ id = ((timestamp - 1577836800000) << 22) | (workerId << 12) | sequence
 
 ## 运行约定
 
-- ID 生成器实现见 `server/src/snowflake.rs`，进程内单调递增。
+- ID 生成器实现见 `src/snowflake.rs`，进程内单调递增。
 - 同一毫秒序列号耗尽时，等待下一毫秒再生成。
 - 检测到时钟回拨时等待时间追平（最多 2 秒）；超过阈值抛错，避免生成重复 ID。
 - 多实例部署时必须为每个实例分配不同的 `SNOWFLAKE_WORKER_ID`，否则存在碰撞风险。

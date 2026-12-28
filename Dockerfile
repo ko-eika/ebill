@@ -1,28 +1,30 @@
 # syntax=docker/dockerfile:1
 
-# ---------- 1. 前端构建 ----------
-FROM node:22-bookworm-slim AS client-builder
-WORKDIR /app
+# ── 阶段 1：构建前端（Vue 3 + Vite + Naive UI）──────────────────────
+FROM node:24-bookworm-slim AS web-builder
+WORKDIR /build/web
+ARG NPM_REGISTRY=https://registry.npmmirror.com
 
-COPY package.json package-lock.json ./
-COPY client/package.json ./client/package.json
-RUN npm ci --ignore-scripts
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --ignore-scripts --registry=${NPM_REGISTRY}
 
-COPY client ./client
-RUN npm run build -w @eikabill/client
+COPY web/ ./
+RUN npm run build
 
-# ---------- 2. Rust 后端构建（前端产物编译期内嵌到二进制） ----------
+# ── 阶段 2：编译 Rust 后端（前端产物编译期内嵌到二进制）────────────
 FROM rust:1.93-bookworm AS server-builder
-WORKDIR /app/server
+WORKDIR /build
 
-COPY server/Cargo.toml server/Cargo.lock ./
-COPY server/src ./src
-COPY server/tests ./tests
-COPY server/build.rs ./build.rs
-COPY --from=client-builder /app/client/dist /app/client/dist
-RUN cargo build --release --locked
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY .cargo ./.cargo
+COPY src ./src
+COPY tests ./tests
+COPY migrations ./migrations
+COPY --from=web-builder /build/web/dist ./web/dist
 
-# ---------- 3. 运行镜像（单个二进制 + 数据卷） ----------
+RUN cargo build --release --locked --bin eikabill-server
+
+# ── 阶段 3：运行镜像（单个二进制 + 数据卷）──────────────────────────
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
@@ -32,7 +34,7 @@ RUN apt-get update \
     && mkdir -p /data \
     && chown -R eikabill:eikabill /data
 
-COPY --from=server-builder /app/server/target/release/eikabill-server /usr/local/bin/eikabill-server
+COPY --from=server-builder /build/target/release/eikabill-server /usr/local/bin/eikabill-server
 
 ENV PORT=3000 \
     DATA_DIR=/data \

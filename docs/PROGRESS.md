@@ -1,0 +1,126 @@
+# EikaBill 进度与交接
+
+> 更新：2026-12-28（文档重整 + 仓库布局迁移；发布方式统一为「本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像」，与 FrpCert 一致；支持可配置 `BASE_PATH` 并部署到 `https://app.koeika.cn/ebill/`；转正 `v0.4.0` 并推送 GitHub）：原 `FEATURE_PLAN.md` 的测试记录/待改进项与 `RUST_REFACTOR_PLAN.md` 的实施结果合并至此；原稿归档在 [archive/](./archive/README.md)）。
+> 配套文档：[PLAN.md](./PLAN.md)（路线图与契约）、[DEPLOY.md](./DEPLOY.md)（部署手册）、[STANDARDS.md](./STANDARDS.md)（开发标准）、[PITFALLS.md](./PITFALLS.md)（踩坑）、[CONTRIBUTING.md](../CONTRIBUTING.md)（Git 规范）。
+
+## 1. 当前状态
+
+- **版本/分支**：最新正式里程碑 `v0.4.0`（统一仓库布局、发布方式与可配置子路径部署）；`master` 仅 4 条正式发布提交（`v0.1.0` `23cb8af`、`v0.2.0` `b5e8d24`、`v0.3.0` `14ddc44`、`v0.4.0` 发布提交，均带附注标签）；`preview` 与 `master` 已对齐同一 `v0.4.0` 发布提交（原 2026-12-28 的 15 条过程提交保留在本地备份分支 `backup/preview-before-v0.4.0`）；远端 `origin` 为 `https://github.com/ko-eika/ebill.git`，`master`（含 `v0.1.0`～`v0.4.0` 标签）与 `preview` 已推送；原含 alpha/beta 的早期历史保留在本地备份分支 `dev/pre-normalization-2026-12`（不推送）。
+- **技术形态**：根 crate 为唯一后端（Rust：axum + tokio + rusqlite bundled + zip，`src/`、`tests/`、`migrations/`），前端 `web/`（Vue 3 + Naive UI + Pinia + vue-i18n + ECharts），`web/dist` 由根 `build.rs` 编译期内嵌进单二进制 `eikabill-server`；SQLite v9；默认挂在 `/ebill/` 子路径（`BASE_PATH` 可配置，`/` 为根路径；根路径保留 `/api/health`）。
+- **仓库布局（2026-12-28）**：已与 FrpCert 对齐（根 crate + `web/` + `migrations/` + `tests/`，无根 `package.json`），提交 `0faf676`；结构见 [PLAN.md](./PLAN.md) §2「仓库结构」与 [STANDARDS.md](./STANDARDS.md) §1.2。
+- **线上状态（2026-12-28，evo）**：部署目录 `/vol1/1000/docker/ebill`（运行时仅 `data/`、`.env`、`deploy.sh`、`image/`，不放源码；`image/` 内为 `Dockerfile` + 本机交叉编译的 `eikabill-server`），宿主机端口 `3000`，容器 `eikabill`（`eikabill:latest`，140 MB Ubuntu 轻量镜像）`healthy`；直连 `http://192.168.1.8:3000/ebill/` 与经 FrpCert 反代的 `https://app.koeika.cn/ebill/` 均 200；`GET /api/health` 200（sqlite 3.55.0），`GET /ebill/api/auth/status` 为 `{"initialized":false}`（待首次初始化管理员）；`/ebill/api/*` 接口与静态资源经域名访问正常。
+- **测试/门禁**：`cd web && npm run typecheck`、`cd web && npm run build` 通过（2026-12-28 修复 `BillFormModal`/`CategoryFormModal` 模板事件回调参数的隐式 any 类型，提交 `6742efe`）；`cargo test --release --locked --all-targets` 13 项通过（lib 5：配置/基路径/Cookie/index 注入；API 2：冒烟 + `/ebill` 子路径挂载；unit 6：雪花/分摊/密码/凭据/DB 初始化/`.ebill` 解析）；`web/scripts/api-parity.mjs` 存量 106/106 通过（布局迁移后未重跑，需隔离数据副本）；GitHub Actions（node 24 + `web/`：typecheck + build + `cargo test --release --locked --all-targets`）已适配新布局；`cargo clippy` 存量告警、`cargo fmt --check` 存量差异，尚未纳入 CI（待整改）。
+- **容器与部署**：发布方式与 FrpCert 统一（2026-12-28）——本机 `cargo build --release --locked --target x86_64-unknown-linux-musl --bin eikabill-server` 交叉编译静态二进制，上传到 evo `/vol1/1000/docker/ebill/image/eikabill-server`，`image/Dockerfile` 轻量镜像（`FROM ubuntu:latest`，COPY 二进制，apt 安装 ca-certificates/curl，非 root 10001，`DATA_DIR=/data`，HEALTHCHECK `/api/health`），`./deploy.sh` 以 `./image` 为上下文构建并 `docker run --env-file` 启动（不使用 compose）；部署目录不放源码。仓库根 `Dockerfile` 保留为标准三阶段源码构建（备选，2026-12-28 曾在 evo 实跑通过，之后清理了源码）；`image/Dockerfile` 入库（`image/.gitignore` 只放行 Dockerfile 与自身），`deploy.sh` 仓库根优先用根 `Dockerfile`、部署目录用 `image/Dockerfile`。
+- **未验证/未完成**：`api-parity` 106 项未重跑（脚本已适配默认 `/ebill/api`）；GitHub Actions 远端 CI 在 `v0.4.0` 推送后的运行结果待观察；安全基线（CSRF、CORS、附件授权、登录限速等）、clippy/fmt 门禁等尚未开始（计划纳入 `v0.5.0`），见 [标准化计划](../../../plans/05-normalization-plan.md)。
+- **文档状态（2026-12-28）**：已统一为标准文档结构（`PLAN/PROGRESS/DEPLOY/STANDARDS/PITFALLS` + `archive/`）；旧 `FEATURE_PLAN.md`、`RUST_REFACTOR_PLAN.md` 已归档。
+
+## 2. 已完成功能
+
+| 模块 | 状态 | 说明 / 关键位置 |
+|---|---|---|
+| 账号与认证 | ✅ | 首次启动创建管理员（之后仅登录）；7 天会话；scrypt 加盐哈希；会话令牌只存 SHA-256；HttpOnly + SameSite=Lax Cookie；`src/auth/` |
+| 用户管理（管理员） | ✅ | 列表/新建/编辑/停用/重置密码/删除；自我保护（不能停用/降级/删除自己）；至少保留一名启用管理员；停用后会话立即失效 |
+| 个人信息 | ✅ | 修改昵称、修改密码（需当前密码；其他设备会话失效，当前设备保持） |
+| 账本核心 | ✅ | 账本 / 成员与权限（所有者、管理、读写、只读；可绑定或未绑定）/ 多级分类（颜色 + 图标，全部 Tabler 图标搜索+虚拟列表）/ 账目（付款明细 + 承担明细 + 多行备注 + 附件）/ 结算（统计、方案、一键结算、转账记录） |
+| 附件库 | ✅ | 上传（base64 JSON）、同账本 sha256 去重、文件夹、拖拽、图片/PDF/文本预览、文件管理式网格 |
+| 数据模型 | ✅ | 全部实体雪花 ID（[ID_SPEC.md](./ID_SPEC.md)）；SQLite v9（WAL + 外键）；金额以「分」计算 |
+| `.ebill` 交换 | ✅ | 导出 ZIP（`manifest.json` + `ledger.json` + `files/<sha256>`）；导入 `new / replace / merge`，差异预览、冲突高亮、逐条决策（保留/覆盖/删除）、引用完整性校验、原子事务 |
+| 外观与国际化 | ✅ | 浅色/深色/跟随系统；8 组预设 + 自定义主题色；中英文；桌面侧栏（248↔64 可收起）+ 移动端抽屉；`src/theme.ts` 唯一令牌来源 |
+| 前端工程化 | ✅ | Naive UI 自动引入（`unplugin-vue-components` + `NaiveUiResolver`）；`components.d.ts` 生成入库 |
+| 后端 Rust 化 | ✅ | 旧 Node/Express 后端已移除；Rust 服务位于根 crate `src/`（约 8,900 行含测试）；API/错误码/Cookie/scrypt/`.ebill` 行为与 Node 版对齐 |
+| 交付与 CI | ✅ | 统一发布方式（与 FrpCert 相同）：本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像；仓库根 `Dockerfile` 三阶段源码构建（备选）；GitHub Actions CI；MIT License；`deploy.sh` + `.env.example`（2026-12-28 已在 evo 实跑部署） |
+| 文档结构 | ✅ | 2026-12-28 统一为 `PLAN/PROGRESS/DEPLOY/STANDARDS/PITFALLS` + `archive/` |
+| 仓库布局 | ✅ | 2026-12-28 迁移为根 crate + `web/`（提交 `0faf676`），与 FrpCert 统一；`migrations/0001_baseline_v9.sql` 为 v9 基线 |
+
+## 3. 验证证据（2026-12-28，Rust 重构验收与回归）
+
+**功能与兼容性**
+
+- REST 路由、错误码/中文提示、Cookie 会话格式、scrypt 摘要（Node 生成的哈希夹具可直接登录）、SQLite v9 表结构、`.ebill` v1 格式与导入差异决策逻辑均与旧 Node 版对齐；前端零改动。
+- `cargo test --release` 7 项通过；`api-parity.mjs`（现位于 `web/scripts/`）在 Node 与 Rust 服务上均 **106/106** 通过（认证、用户、账本、成员、分类、账目、结算、附件库、上传下载、导出、差异计划、新账本/合并/覆盖导入、非法决策、权限边界、清理后外键检查）。
+- 交叉兼容：Node 导出 `.ebill` → Rust 导入成功，Rust 导出 → Node 导入成功；`ledger.json` 规范化后一致（42 笔账目 / ¥90,854.70 / 67 附件）。
+- 浏览器实测（Rust 服务 3700 托管打包产物）：账本列表、账本详情、导入弹窗、移动端 390px 正常，无控制台错误；根路径 / 裸 `/ebill` 302、SPA 回退、`/api/*` JSON 404 与 Node 行为一致。
+
+**资源实测（同一真实数据副本，生产模式）**
+
+| 指标 | Node 版 | Rust 版 | 变化 |
+| --- | --- | --- | --- |
+| 空闲常驻内存 RSS | 94.5 MB | **5.9 MB** | 约 -94% |
+| 登录（scrypt 校验） | 142 ms | 100 ms | 更快 |
+| `GET /api/ledgers` ×200 平均 | 6.88 ms | 4.70 ms | 更快 |
+| 导出 48MB `.ebill` | 1652 ms / 329.4 MB RSS | **1112 ms / 16.8 MB** | 内存约 -95% |
+| 导入 `plan`（50MB 上传） | 510 ms / 352.4 MB RSS | **344 ms / 26.8 MB** | 内存约 -92% |
+| 发布二进制 | 需 Node 运行时 | **6.6 MB 单文件（内嵌前端）** | 部署更简 |
+
+**接口/界面回归（原 FEATURE_PLAN 记录，2026-12-24 前后）**
+
+- 隔离数据副本 + 临时 `DATA_DIR` 上跑接口矩阵 55 项断言；可见 Chrome（1920×1080 / 390×844）跑 UI 端到端，覆盖导入弹窗空态/拖拽/非法文件/新账本导入/合并差异预览/提交跳转/移动端/英文界面，无控制台错误。
+- 已修复问题（均已在 Rust 实现中保持）：导入决策映射缺失（matched 行 `keep/drop` 与引用映射）；`replace` 默认仅现有记录建议 `drop`、`merge` 默认 `keep`；覆盖模式绑定新所有者时清理同用户旧绑定避免 UNIQUE 冲突；保留记录引用被删实体的完整性校验；切换模式后残留旧差异计划、未选择目标时清空并提示；英文字段截断/词条循环引用修复。
+
+**实施差异说明（Rust 版）**
+
+- `user_version < 9` 的旧库不做在线迁移，提示先用 `v0.2.0`（Node 后端）迁移一次；新建库直接初始化 v9。
+- 导入接口对非所有者目标的 `FORBIDDEN` 状态码按 Node 实际行为保持 400（其余权限路由保持 403）。
+- 大 `.ebill` 导入/导出改为临时文件 + 流式 ZIP 与响应；CPU 密集操作放入 `spawn_blocking`。
+- 根脚本：`dev:server` / `build:server` / `start:server` / `test:server` / `typecheck:server`（布局迁移前历史）；2026-12-28 起 npm 脚本收敛到 `web/package.json`（`typecheck` / `build` / `test:parity`），脚本位于 `web/scripts/api-parity.mjs`，后端在仓库根用 `cargo`。
+
+**布局迁移验收（2026-12-28，提交 `0faf676`）**
+
+- `cd web && npm ci && npm run typecheck && npm run build` 通过，生成 `web/dist`；`web/package-lock.json` 含 28 个跨平台平台包（含 `@rolldown/binding-linux-*`）。
+- `cargo test --release --locked --all-targets` 7 项通过；`target/release/eikabill-server`（6.0 MB 含内嵌前端）用临时 `DATA_DIR` 启动后 `GET /api/health` 返回 200。
+- `cargo clippy --release --all-targets` 仍有存量告警、`cargo fmt --all -- --check` 仍有存量格式差异（未纳入本次迁移）。
+- `node --check web/scripts/api-parity.mjs` 语法通过；106 项回归需存量种子库与隔离副本，本次未重跑。
+- Docker 镜像构建与 `deploy.sh` 实跑（2026-12-28，evo）：`docker build -t eikabill:latest .` 经标准三阶段 Dockerfile 成功（node 24 构建前端 → rust 1.93 编译 → debian runtime，镜像 96.2 MB），`./deploy.sh` 启动容器 `eikabill`，`docker inspect` 健康状态 `healthy`，`http://127.0.0.1:3000/api/health` 200、`/ebill/` 200、`/api/auth/status` 返回 `{"initialized":false}`，数据目录生成 `eika-bill.db`（WAL）。
+- 部署期间发现并修复：前端 `vue-tsc` 在干净增量缓存下报 5 处模板回调参数隐式 any（`BillFormModal.vue` 4 处、`CategoryFormModal.vue` 1 处），提交 `6742efe`；Docker 构建新增 `NPM_REGISTRY` 默认 npmmirror、复制 `.cargo/config.toml` 使用 rsproxy，提交 `5da545a`。
+- 统一发布方式（2026-12-28，与 FrpCert 一致）：本机 `cargo build --release --locked --target x86_64-unknown-linux-musl --bin eikabill-server` 交叉编译出 6.6 MB 静态二进制（static-pie ELF，`rusqlite` bundled SQLite 由 musl-gcc 编译），上传到 evo `/vol1/1000/docker/ebill/image/eikabill-server`；`image/Dockerfile` 基于 `ubuntu:latest` 构建轻量镜像（140 MB），`./deploy.sh` 重建容器后 `healthy`、`/api/health` 200、`/ebill/` 200、`/api/auth/status` 仍为 `{"initialized":false}`；部署目录不放源码，已删除旧标准镜像（96.2 MB 悬空镜像）。
+
+**BASE_PATH 子路径部署验收（2026-12-28，提交 `ec8ca2e`）**
+
+- 背景：通过 FrpCert 反代以 `https://app.koeika.cn/ebill/` 访问时页面可打开但登录/接口不可用——反代仅暴露 `/ebill/` 前缀，而前端 `baseURL` 写死 `/api`（根路径），`/api/*` 落到反代外返回 nginx 404。
+- 改动：新增 `src/config.rs`（`BASE_PATH` 默认 `/ebill`，支持 `/` 与合法子路径，启动校验）；后端 API 挂到 `<BASE_PATH>/api`、Cookie Path 跟随前缀、附件 URL 带前缀、`index.html` 运行时注入 `<base href="/前缀/">`，根路径保留 `GET /api/health`；前端构建改相对 `base: './'`，`api/http.ts` 与路由从 `<base href>` 解析前缀；Vite 开发期保持 `/ebill/` 并代理 `/ebill/api`；`web/scripts/api-parity.mjs` 默认按 `/ebill/api` 访问。
+- 验证：`cd web && npm run typecheck && npm run build` 通过（产物 `./assets/...` 相对路径 + `<base href="/" />`）；`cargo test --release --locked --all-targets` 13 项通过；本地临时实例验证 `/` → 302 `/ebill/`、`/ebill/login` 注入 `<base href="/ebill/">`、`/ebill/api/health` 200、`Set-Cookie` `Path=/ebill`、上传返回 `/ebill/api/uploads/<id>`、`/api/ledgers` 根路径 404。
+- evo 部署：新二进制 sha256 `8cf42733…` 上传 `image/eikabill-server` 并 `./deploy.sh` 重建，容器 `healthy`；`https://app.koeika.cn/ebill/login` 200、`/ebill/assets/*` 200、`/ebill/api/auth/status` 200、错误密码登录返回 401 JSON；`http://192.168.1.8:3000/ebill/api/health` 200。
+- 未验证：真实登录后的浏览器全流程未实测（当前库 `initialized:false`，待首次初始化管理员）；`api-parity` 106 项仍未重跑。
+
+## 4. 已知问题 / 待改进（来自差距分析与原计划）
+
+**安全与工程（优先，见 [标准化计划](../../../plans/05-normalization-plan.md)）**
+
+1. 无 CSRF 校验（仅 SameSite=Lax）；`CorsLayer::permissive()` 全开。
+2. `GET /api/uploads/{id}` 仅校验登录，未校验账本访问权限（任意登录用户可下载任意附件）。
+3. 无登录限速；无安全响应头；日志用 `println!/eprintln!` 无结构化 tracing 与请求日志。
+4. ✅ 2026-12-28 已支持可配置 `BASE_PATH`（提交 `ec8ca2e`）：默认 `/ebill`、`/` 根路径；后端路由/Cookie Path/附件 URL 跟随前缀，前端相对 base + 运行时 `<base href>` 注入；根路径保留 `/api/health`。
+5. ✅ 2026-12-28 已迁移统一布局（根 crate + `web/`，提交 `0faf676`），已补 `deploy.sh`、`.env.example`；发布方式已与 FrpCert 统一为「本机交叉编译 musl 静态二进制 + `image/` 轻量镜像」并在 evo 部署（容器 healthy）；CI 仍无 clippy/fmt 门禁（待整改）。
+6. 数据库 v9 基线已文件化为 `migrations/0001_baseline_v9.sql`（`db.rs` 用 `include_str!` 执行），仍无编号增量迁移器（EB-14 待办）；新增表须按规范递增 `user_version` 并补迁移。
+7. 前端仍有大量原生标签（`div`/`span` 等约 125+/52+ 处）；部分弹窗/页面 1000+ 行；类型散落在 `mock/ledgers.ts` 与 `api/*.ts`。
+
+**功能与体验（原 FEATURE_PLAN 待改进项）**
+
+- 差异列表全量渲染 DOM，账目上千需虚拟列表/分页。
+- 删除账本只级联删除 `ledger_attachments`，未清理不再被引用的 `uploads` 行与磁盘文件（孤儿附件）。
+- 新账本导入跳过某条账目时，成员/分类/附件仍按各自分栏决策导入（独立决策预期行为，可增加联动提示）。
+- 导入历史、撤销、进度提示缺失；`.ebill` 暂无 JSON Schema 与官方校验 CLI。
+- 旧版 `< v9` 库只能借 `v0.2.0` 迁移；无在线升级路径。
+
+## 5. 下一步
+
+1. 按 [标准化计划](../../../plans/05-normalization-plan.md) 继续 Phase N1：处理 ebill P0 安全项（CSRF、CORS、附件授权 + 测试）、工程门禁（clippy/fmt 纳入 CI）与前端规范化（详见 [03-ebill-plan.md](../../../plans/03-ebill-plan.md)）；统一布局迁移与 `BASE_PATH` 已于 2026-12-28 完成。
+2. 功能迭代从 `PLAN.md` §7 的 `v0.5.0` / 后续规划中按优先级取用，以里程碑为单位更新本文件。
+3. 每次发版前按 `CONTRIBUTING.md` 检查分支与门禁，部署步骤写入 `DEPLOY.md`。
+
+## 6. 交接命令
+
+```bash
+cd apps/ebill
+cd web && npm ci                             # 首次或依赖变更
+cd web && npm run typecheck                  # 前端 vue-tsc
+cd web && npm run build                      # 前端构建 → web/dist
+cargo test --release --locked                # Rust 单元 + API 冒烟（需先有 web/dist）
+cargo build --release --locked               # 单二进制 target/release/eikabill-server
+cd web && npm run test:parity                # 106 项接口对照回归（需隔离数据副本）
+```
+
+- 本地开发：先 `cd web && npm run build`，再 `cargo run --release`（后端 3000）+ `cd web && npm run dev`（前端 5173，`/api` 代理到 3000，访问 `/ebill/`）。
+- 发布到 evo：按 `docs/DEPLOY.md` §3 交叉编译 `x86_64-unknown-linux-musl` → 上传 `image/eikabill-server` → 在 evo 部署目录执行 `./deploy.sh`。
+- 隔离回归：`cd web && TEST_DB=<临时DATA_DIR>/eika-bill.db BASE=http://127.0.0.1:<port> npm run test:parity`；不要指向真实 `data/`。
+- 文档索引：`README`（使用手册）、`docs/PLAN.md`、`docs/PROGRESS.md`、`docs/DEPLOY.md`、`docs/STANDARDS.md`、`docs/PITFALLS.md`、`docs/ID_SPEC.md`、`docs/EBILLE_FORMAT.md`、`docs/archive/README.md`。
