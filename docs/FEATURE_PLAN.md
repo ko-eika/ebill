@@ -28,7 +28,7 @@ EikaBill 是一个本地优先的个人/家庭共同账单系统（Vue 3 + Naive
 
 **本轮发现并修复的问题**
 
-1. **决策映射缺失**：matched 行只登记了 `incoming:<i>` 键，导致 `existing:<id>` 查询永远回退 `keep`；成员 / 分类 / 附件被 `keep` 时未建立 incoming → existing 映射，引用这些实体的导入账目会报引用缺失；matched 的 `drop` 决策对成员 / 分类 / 附件不生效。已重构 `importEbill`（独立为 `server/src/ledgers/ebillImport.ts`），统一生成决策映射并为被保留的匹配项建立 ID 映射。
+1. **决策映射缺失**：matched 行只登记了 `incoming:<i>` 键，导致 `existing:<id>` 查询永远回退 `keep`；成员 / 分类 / 附件被 `keep` 时未建立 incoming → existing 映射，引用这些实体的导入账目会报引用缺失；matched 的 `drop` 决策对成员 / 分类 / 附件不生效。已重构 `importEbill`（Rust 实现见 `server/src/ebill_import.rs`，旧 Node 实现已从仓库移除），统一生成决策映射并为被保留的匹配项建立 ID 映射。
 2. **覆盖模式默认语义不对**：`replace` 模式下未出现在文件里的现有账目 / 成员 / 分类等此前默认建议 `keep`，实际不会“替换”为文件状态。现修正为：`replace` 下仅现有（existing-only）记录默认建议 `drop`，`merge` 下默认 `keep`；用户仍可在逐条决策中改回保留。文档 `docs/EBILLE_FORMAT.md` 已同步。
 3. **覆盖模式 UNIQUE 冲突**：绑定新所有者时未清理原成员对同一用户账号的占用，触发 `ledger_members(ledger_id, user_id)` 唯一约束。现新建绑定成员时先插入再原子切换所有者，清理其他成员的 owner 角色和同用户绑定。
 4. **引用完整性校验**：保留的现有账目 / 结算若引用被删除的成员、分类或附件会被拒绝并给出明确提示；采用导入的账目若引用缺失成员不再静默变成未付款。

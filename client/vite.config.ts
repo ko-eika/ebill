@@ -6,8 +6,8 @@ import { NaiveUiResolver } from 'unplugin-vue-components/resolvers'
 
 // https://vite.dev/config/
 export default defineConfig({
-  // 应用部署在 /eika-bill 子路径下（资源、路由均以该前缀开头）
-  base: '/eika-bill/',
+  // 应用部署在 /ebill 子路径下（资源、路由均以该前缀开头）
+  base: '/ebill/',
   plugins: [
     vue(),
     // Naive UI 组件按需自动引入：模板里用到的 NButton 等无需手动 import，
@@ -16,14 +16,14 @@ export default defineConfig({
       dts: 'src/components.d.ts',
       resolvers: [NaiveUiResolver()],
     }),
-    // 开发期访问站点根路径或不带尾斜杠的子路径时跳到 /eika-bill/（与 Express 侧行为一致），免去手敲前缀
+    // 开发期访问站点根路径或不带尾斜杠的子路径时跳到 /ebill/（与后端侧行为一致），免去手敲前缀
     {
       name: 'eika-bill-dev-root-redirect',
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
-          if (req.url === '/' || req.url === '/index.html' || req.url === '/eika-bill') {
+          if (req.url === '/' || req.url === '/index.html' || req.url === '/ebill') {
             res.statusCode = 302
-            res.setHeader('Location', '/eika-bill/')
+            res.setHeader('Location', '/ebill/')
             res.end()
             return
           }

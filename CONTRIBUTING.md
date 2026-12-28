@@ -66,12 +66,14 @@ style: 分类表单校验提示预留固定空间
 | `v0.1.0-beta.1` | 前后端全栈实现与附件库；结算与分类统计汇总、附件缩略图；付款明细 / 承担明细模型迁移（数据库迁移 v8） |
 | `v0.1.0-beta.2` | 分类图标迁移 Tabler 与全量搜索；分类表单布局/颜色交互调整；移动端适配修复；分类表单头像式布局定稿 |
 | `v0.1.0` | 主题配色支持自定义颜色并持久化 |
+| `v0.2.0` | 全量迁移雪花主键；`.ebill` 导出导入、差异预览与逐条决策；功能完善计划 |
+| `v0.3.0` | Rust 后端重构为单二进制（内嵌前端）；`/ebill` 子路径；Docker 多阶段构建；GitHub Actions CI 与 MIT 开源协议 |
 
 后续版本升级约定：
 
 - 新增可单独交付的功能集 → 递增 `MINOR`（如 `v0.2.0-beta.1` → `v0.2.0`），并在 `package.json` / `package-lock.json` 同步 `version`。
 - 仅修复与微调 → 递增 `PATCH`（如 `v0.1.1`）；较大功能迭代先发 `alpha.N` / `beta.N` 再转正。
-- 数据库迁移须递增 `server/src/db.ts` 的 `user_version`，并在里程碑说明中标注迁移版本；主键与 ID 规则见 `docs/ID_SPEC.md`。
+- 数据库迁移须递增 `server/src/db.rs` 的 `user_version`，并在里程碑说明中标注迁移版本；主键与 ID 规则见 `docs/ID_SPEC.md`。
 - 变更 `.ebill` 导出结构时须递增 `docs/EBILLE_FORMAT.md` 中的 `formatVersion`，保证向后兼容或明确拒绝旧版本。
 - 不兼容的 schema / API 变更属于 `MAJOR` 或 `BREAKING CHANGE`，须在提交页脚注明。
 - 每个里程碑的最后一条提交与版本标签对应；里程碑内的所有提交使用同一个版本 scope。

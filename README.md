@@ -1,5 +1,8 @@
 # EikaBill（个人账单）
 
+[![CI](https://github.com/ko-eika/ebill/actions/workflows/ci.yml/badge.svg)](https://github.com/ko-eika/ebill/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 个人账单管理系统。已完成项目骨架、账号认证、用户管理、个人信息与外观设置（主题 / 语言），以及**账本核心业务的前后端完整实现并完成联调**（账本 / 成员与权限 / 多级分类 / 账目 / 附件 / 结算与一键结算）。
 
 ## 已实现
@@ -17,7 +20,7 @@
 - **账本核心业务（前后端已联调）**：首页即「我的账本」；账本内分「账目 / 结算 / 分类」三个标签页（统计信息整合在账目页上方）；账目支持金额、多条付款明细（每条含金额 / 分类 / 付款人（可空 = 未付款）/ 付款日期，可把一条大账目按分类拆分统计；分类选择使用 `NTreeSelect` 树形选择）、多条承担明细（金额 / 比例 / 承担人双向联动）、多行备注与附件；结算支持结算统计、结算方案与一键结算（确认弹窗可调整每笔金额，支持部分结算）、转账记录（多行备注 / 附件）；分类支持多级（所有层级可选）、颜色 + 图标区分（内置 38 个常用分类图标，并可搜索选择全部 1519 个 `@vicons/tabler` 图标（懒加载、虚拟列表），可选无图标）；成员可未绑定（仅账本成员）或绑定系统用户；权限含所有权（可转让）/ 管理 / 读写 / 只读，系统管理员拥有全部权限；全部数据落库 SQLite、服务端校验权限，附件存服务器并需登录后访问（详见「账本业务」章节）
 - 表单兼容中文输入法（IME 选词回车不会误提交）
 - 响应式布局：桌面全高侧边栏（可收起 248↔64px，LOGO 图标本身即收起/展开触发器）+ 移动端顶栏抽屉
-- 应用部署在 `/eika-bill` 子路径下（开发、生产一致；根路径自动跳转）
+- 应用部署在 `/ebill` 子路径下（开发、生产一致；根路径自动跳转）
 - 外观设置（侧边栏底部用户面板内）：主题模式（系统默认 / 深色模式 / 浅色模式）、8 种预设主题配色 + 自定义主题配色（NColorPicker 取色）、界面语言切换，选择均持久化
 - 国际化：简体中文 / 英文，默认跟随系统语言，未适配的语言回退中文
 
@@ -29,9 +32,9 @@
 | UI | Naive UI |
 | 路由 / 状态 | Vue Router + Pinia |
 | 国际化 | vue-i18n（composition 模式） |
-| 后端 | Node.js + Express 5 + TypeScript |
-| 数据库 | SQLite（better-sqlite3） |
-| 校验 | Zod |
+| 后端 | Rust（axum + tokio + rusqlite bundled + zip，`server/`）；前端构建产物在编译期内嵌进二进制 |
+| 数据库 | SQLite（v9 结构，WAL + 外键） |
+| 校验 | Rust 手写校验 |
 | 图表 | ECharts 6（按需引入 PieChart / LineChart / Grid / Tooltip / CanvasRenderer） |
 
 ## 前端工程化
@@ -71,38 +74,41 @@
 
 ```
 EikaBill/
-├── client/                     # 前端
+├── client/                     # 前端（Vue 3 + TypeScript + Vite + Naive UI）
+│   ├── public/logo.svg         # 品牌标志 / favicon
 │   └── src/
 │       ├── api/                # axios 与认证 / 用户 / 账本 / 附件接口
-│       ├── components/         # 通用组件
-│       │   ├── AppSidebar.vue  # 侧边栏（NMenu 导航 + 用户面板，含主题/语言/退出）
-│       │   ├── ProfileModal.vue # 「修改个人信息」弹窗（昵称 / 密码）
-│       │   ├── icons.ts        # 内联 SVG 图标组件
-│       │   ├── ledger/         # 账本相关弹窗：账本、记账、分类、邀请成员
-│       │   └── users/          # 新建/编辑、重置密码弹窗
+│       ├── components/         # 通用组件与业务弹窗（ledger / users）
 │       ├── layouts/            # 应用外壳：桌面侧栏 + 移动端顶栏/抽屉
-│       ├── pages/              # 登录/创建账号、我的账本（首页）、用户管理
-│       │   └── ledger/         # 账本详情外壳 + 账目 / 结算 / 分类 Tab + 成员抽屉
-│       ├── mock/               # 账本类型定义与分摊 / 权限 / 分类树等纯前端计算辅助
+│       ├── pages/              # 登录、账本列表、用户管理、账本详情 Tab
+│       ├── mock/               # 账本类型与分摊 / 权限 / 分类树计算辅助
 │       ├── utils/              # 金额 / 字节 / 日期等格式化工具
-│       ├── i18n/               # vue-i18n 实例（detectLocale）与 zh-CN / en 词条
+│       ├── i18n/               # vue-i18n 实例与 zh-CN / en 词条
 │       ├── router/             # 路由与登录 / 管理员守卫
-│       ├── stores/             # Pinia：认证、外观（主题 / 语言）、账本 store（调用后端 API）
-│       ├── App.vue             # Naive UI Provider + 主题
+│       ├── stores/             # Pinia：认证、外观、账本 store
 │       ├── theme.ts            # 设计令牌与 Naive UI 主题覆盖
 │       ├── style.css           # 全局样式与 --eb-* 颜色变量
 │       └── main.ts
-├── server/                     # 后端
-│   └── src/
-│       ├── auth/               # 密码、会话、认证路由、校验
-│       ├── users/              # 用户管理路由（管理员）+ 用户目录
-│       ├── ledgers/            # 账本业务：数据访问、权限、Zod 校验、路由
-│       ├── uploads/            # 附件上传（base64 JSON）与文件读取
-│       ├── app.ts              # Express 装配
-│       ├── db.ts               # SQLite 连接与版本化迁移
-│       ├── errors.ts           # 统一错误响应
-│       └── index.ts            # 启动入口
-└── package.json                # npm workspaces 根工程
+├── server/                     # Rust 后端（axum + tokio + rusqlite + zip）
+│   ├── build.rs                # 构建期把 client/dist 内嵌为 Rust 静态资源
+│   ├── src/
+│   │   ├── app.rs              # 路由装配：/api 接口与 /ebill 前端
+│   │   ├── auth.rs / users.rs  # 认证、会话、用户管理
+│   │   ├── ledgers_*.rs        # 账本、成员、分类、账目、结算数据与路由
+│   │   ├── attachments.rs      # 附件上传、存储与附件库
+│   │   ├── ebill*.rs           # .ebill 导出、导入与差异计划
+│   │   ├── db.rs               # SQLite 连接与 v9 结构初始化
+│   │   ├── embedded.rs         # 内嵌前端资源与缓存头
+│   │   ├── snowflake.rs        # 雪花主键生成
+│   │   └── ...                 # 错误、模型、权限、校验、状态与工具
+│   └── tests/                  # Rust 单元测试与 API 冒烟测试
+├── docs/                       # .ebill 规范、ID 规则、重构计划与功能路线图
+├── scripts/api-parity.mjs      # 106 项 API 回归脚本（需隔离数据副本）
+├── Dockerfile                  # 多阶段构建镜像（前端 → Rust → Debian runtime）
+├── .github/workflows/ci.yml    # GitHub Actions CI（类型检查、测试、构建）
+├── package.json                # npm workspaces 根工程与脚本
+├── CONTRIBUTING.md             # 提交与版本规范
+└── LICENSE                     # MIT
 ```
 
 ## 开发
@@ -112,7 +118,7 @@ npm install
 npm run dev
 ```
 
-- 前端：http://localhost:5173/eika-bill/（直接访问 5173 根路径、或不带尾斜杠的 `/eika-bill` 都会自动 302 跳转）
+- 前端：http://localhost:5173/ebill/（直接访问 5173 根路径、或不带尾斜杠的 `/ebill` 都会自动 302 跳转）
 - 后端：http://localhost:3000
 - 首次打开会进入「创建账号」，创建后自动登录
 
@@ -126,16 +132,56 @@ npm run dev:server
 ## 构建 / 生产
 
 ```bash
-npm run build
-npm start
+npm run build     # 构建前端 + Rust 后端 release
+npm start         # 启动 Rust 服务（server/target/release/eikabill-server）
 ```
 
-构建后 Express 同时托管 `client/dist` 与 API。应用固定在 **`/eika-bill`** 子路径下：
+`npm run build` 会先构建前端再把 `client/dist` 编译进 Rust 二进制，产出的 `server/target/release/eikabill-server` 是单文件可执行程序，运行时同时提供前端页面与 API。应用固定在 **`/ebill`** 子路径下：
 
-- 前端入口 http://localhost:3000/eika-bill/
-- 访问 `/` 或 `/eika-bill`（不带尾斜杠）会自动 302/301 跳到 `/eika-bill/`
-- SPA 兜底：`/eika-bill/` 下的任意前端路由（如 `/eika-bill/users`）都返回 `index.html`
+- 前端入口 http://localhost:3000/ebill/
+- 访问 `/` 或 `/ebill`（不带尾斜杠）会自动 302/301 跳到 `/ebill/`
+- SPA 兜底：`/ebill/` 下的任意前端路由（如 `/ebill/users`）都返回 `index.html`
 - API 仍在根路径 `/api/*`，与前端子路径无关
+
+
+### 后端服务（Rust 单二进制）
+
+`server/` 是 EikaBill 的唯一后端实现（axum + tokio + rusqlite + zip），前端 `client/dist` 在编译期通过 `server/build.rs` 内嵌进二进制，运行时只需分发单个可执行文件与外部数据目录（详见 [`docs/RUST_REFACTOR_PLAN.md`](docs/RUST_REFACTOR_PLAN.md)）：
+
+```bash
+npm run build:server   # 先构建前端，再 cargo build --release（内嵌 client/dist）
+npm start              # 运行 server/target/release/eikabill-server（单文件）
+npm run test:server    # cargo test --release（单元 + API 冒烟测试，先构建前端）
+npm run typecheck      # 前端类型检查 + cargo check
+```
+
+- 环境变量：`PORT`（默认 3000）、`DATA_DIR`（默认 `server/data`）、`COOKIE_SECURE`、`SNOWFLAKE_WORKER_ID`。
+- 现有 v9 数据库与 `uploads/` 可直接打开，已有账号密码（scrypt）可直接登录；低于 v9 的旧库请使用历史版本 v0.2.0（`git tag v0.2.0`）启动迁移一次，Rust 版会提示升级。
+- 前端无需单独部署；`/ebill/`、SPA 回退、`/ebill/assets/*` 静态资源全部由内嵌资源提供，`/` 与 `/ebill` 自动跳转 `/ebill/`。
+- 接口回归脚本：`TEST_DB=<隔离副本>/eika-bill.db BASE=http://127.0.0.1:3000 node scripts/api-parity.mjs`（106 项断言）。
+- 实测资源（同一份真实数据副本）：空闲 RSS 约 **6 MB**；48MB `.ebill` 导出约 **1.1s / 峰值 17 MB**；50MB 导入差异计划约 **0.34s / 峰值 27 MB**；旧 Node 版本对比峰值分别约 329 MB / 352 MB。
+- 发布二进制约 **6.6 MB**（已内嵌约 3 MB 前端构建产物），运行时仅需该文件与外部 `DATA_DIR` 数据目录；旧 Node.js 后端已在重构稳定验收后从仓库移除（可通过 git 历史查看）。
+
+## Docker 部署
+
+仓库提供多阶段构建的 `Dockerfile`（Node 阶段构建前端 → Rust 阶段把前端内嵌进单二进制 → 精简 Debian 运行镜像，内置 `/ebill/` 路由与健康检查，非 root 运行）：
+
+```bash
+# 构建镜像（前端产物与 Rust 单二进制都打进镜像）
+docker build -t eikabill .
+
+# 使用命名卷保存数据（SQLite + uploads）
+docker run -d --name eikabill -p 3000:3000 -v eikabill-data:/data eikabill
+
+# 或直接挂载现有数据目录（保留已有账本数据，库为 v9；目录需对容器用户可写）
+docker run -d --name eikabill -p 3000:3000 --user "$(id -u):$(id -g)" \
+  -v "$(pwd)/server/data:/data" eikabill
+```
+
+- 访问前端：http://localhost:3000/ebill/（`/` 与 `/ebill` 自动跳转到 `/ebill/`）
+- 健康检查：`GET http://localhost:3000/api/health`
+- 容器内环境变量：`PORT=3000`、`DATA_DIR=/data`、`COOKIE_SECURE=false`（HTTPS 反向代理下设为 `true`）、`SNOWFLAKE_WORKER_ID`
+- 数据卷 `/data` 保存 `eika-bill.db`（含 WAL）与 `uploads/`，升级镜像时保留该卷即可；容器默认以非 root 用户 `eikabill`（uid 10001）运行，绑定挂载宿主机目录时请确保目录可写（如上例使用 `--user` 或 `chown -R 10001:10001`）
 
 ## 提交与版本规范
 
@@ -143,7 +189,8 @@ npm start
 
 - **分支**：`preview` 为开发预览分支（保留细粒度开发提交），`master` 为稳定主线（按里程碑 squash 合入，不堆积零碎提交），版本标签打在 `master`。
 - **格式**：`<type>(<scope>): <subject>`；type 为 `feat` / `fix` / `refactor` / `style` / `docs` / `chore` / `test` / `perf`，`master` 必须带版本 scope（如 `feat(v0.1.0): 主题配色支持自定义颜色并持久化`），`preview` 至少带 type。
-- **版本与里程碑**：`vMAJOR.MINOR.PATCH[-alpha.N|-beta.N]`，与 `package.json` 的 `version` 一致；当前标签 `v0.1.0-alpha.1`、`v0.1.0-beta.1`、`v0.1.0-beta.2`、`v0.1.0`，里程碑内容与升级规则见 `CONTRIBUTING.md`。
+- **版本与里程碑**：`vMAJOR.MINOR.PATCH[-alpha.N|-beta.N]`，与 `package.json` 的 `version` 一致；当前标签 `v0.1.0-alpha.1`、`v0.1.0-beta.1`、`v0.1.0-beta.2`、`v0.1.0`、`v0.2.0`、`v0.3.0`，里程碑内容与升级规则见 `CONTRIBUTING.md`。
+- **持续集成**：GitHub Actions（`.github/workflows/ci.yml`）在推送 / PR 时自动运行 `npm run typecheck`、`npm run build` 与 `cargo test --release --locked`。
 
 ## 账本导入导出（.ebill）
 
@@ -337,6 +384,15 @@ npm start
   - `PORT`：后端端口，默认 `3000`
   - `DATA_DIR`：SQLite 目录，默认 `server/data`
   - `COOKIE_SECURE=true`：HTTPS 部署时启用 Secure Cookie
+  - `SNOWFLAKE_WORKER_ID`：雪花 ID 机器号（`0..1023`，默认 `0`；多实例部署时需各不相同）
+
+## 开源协议
+
+本项目（含代码、文档、`.ebill` 格式规范与示例）采用 **MIT License** 协议开源，详见根目录 [`LICENSE`](LICENSE)。
+
+- 可自由使用、复制、修改、合并、发布、分发、再许可和销售，需保留版权与许可声明；
+- GitHub 仓库的 License 字段应显示 `MIT`（SPDX 标识）；
+- 软件按「原样」提供，不含任何明示或默示担保。
 
 ## 后续
 
