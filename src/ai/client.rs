@@ -73,7 +73,9 @@ pub struct UpstreamModel {
     pub model: String,
     pub temperature: f64,
     pub max_tokens: i64,
-    pub reasoning: bool,
+    /// 本次对话解析出的推理等级对应的请求体顶层补丁（例如 `{"reasoning_effort":"high"}`）；
+    /// 由模型配置的「推理等级 / 推理参数映射」生成，`None` 表示不注入任何推理参数。
+    pub reasoning_patch: Option<Value>,
     pub extra_body: Option<Value>,
 }
 
@@ -96,9 +98,11 @@ pub fn build_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
 
 /// 调用 OpenAI 兼容的 `/chat/completions`，返回第一条 choice 的 message。
 ///
-/// - 关闭思考时发送 `reasoning_effort: "none"`（LM Studio 对 Qwen3.5 生效）；
-/// - `extra_body` 的顶层字段会覆盖默认请求体（高级用户自定义参数）。
-/// - 错误信息不回显任何请求头与密钥。
+/// 请求体合并顺序：基础字段（model / messages / temperature / max_tokens / stream / tools）
+/// → 推理等级映射补丁 `reasoning_patch` → `extra_body` 顶层覆盖。
+/// 因此模型配置里的「推理参数映射」可按当前协议注入不同厂商的推理字段
+/// （如 `reasoning_effort`、`chat_template_kwargs.enable_thinking` 等），`extra_body` 始终拥有最高优先级。
+/// 错误信息不回显任何请求头与密钥。
 pub async fn chat_completion(
     client: &reqwest::Client,
     cfg: &UpstreamModel,
@@ -115,8 +119,10 @@ pub async fn chat_completion(
         body.insert("tools".to_string(), tools.clone());
         body.insert("tool_choice".to_string(), json!("auto"));
     }
-    if !cfg.reasoning {
-        body.insert("reasoning_effort".to_string(), json!("none"));
+    if let Some(Value::Object(patch)) = &cfg.reasoning_patch {
+        for (key, value) in patch {
+            body.insert(key.clone(), value.clone());
+        }
     }
     if let Some(Value::Object(extra)) = &cfg.extra_body {
         for (key, value) in extra {

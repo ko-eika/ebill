@@ -104,26 +104,33 @@
 - 非成员访问账本返回 404 `LEDGER_NOT_FOUND`（不暴露账本是否存在）；权限不足返回 403 `FORBIDDEN`
 - 付款明细与承担明细均以「分」校验：各自金额合计必须精确等于账目金额；已选付款人的付款明细必须填写付款日期，承担人不可重复；旧版 `payers` / `bearerIds` / `bearerWeights` 数据在迁移 v8 时按原权重分摊为明细金额
 
-## AI 模型与账单助手（preview）
+## AI 供应商、模型与账单助手（v0.7.2）
 
-> 迁移 v10（`migrations/0002_ai.sql`）：`ai_models`（`owner_id` / `name` / `base_url` / `api_key` / `model` / `temperature` / `max_tokens` / `reasoning` / `supports_tools` / `supports_vision` / `extra_body` / `enabled` / `visibility` / `last_test_*`）、`ai_model_shares(model_id, user_id)`、`ai_user_prefs(user_id, default_model_id)`。模型服务为 OpenAI 兼容 `POST {baseUrl}/chat/completions`。
+> 迁移 v11（`migrations/0003_ai_providers.sql`）：新增 `ai_providers`（供应商：接口地址 / 密钥 / 协议 / 可见性 / 启用）与 `ai_provider_shares`（按供应商共享）；重建 `ai_models`（挂 `provider_id`，新增 `context_window` / `max_output_tokens` / `input_types` / `reasoning_levels` / `reasoning_mapping` / `default_reasoning_level`）。旧 v10 模型按（owner、`base_url`、`visibility`、`enabled`、`api_key`、共享用户集合）合并为供应商并**保留模型 ID**（默认模型偏好不受影响）：`max_tokens` → `max_output_tokens`；`supports_vision` → `input_types`（1 → `["text","image"]`，0 → `["text"]`）；`reasoning` → `reasoning_levels` / `reasoning_mapping`（0 → `["off"]` + `{"off":{"reasoning_effort":"none"}}`；1 → `["off","low","medium","high"]` + 四级 `reasoning_effort` 映射，默认 `medium`）；`context_window` 默认 32768；`ai_model_shares` 迁移后删除；`ai_user_prefs` 不变。模型服务为 OpenAI 兼容 `POST {baseUrl}/chat/completions`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/ai/models` | 当前用户可用模型 `{ models, defaultModelId }`（自己的 + 被共享 + 公开） |
-| POST | `/api/ai/models` | 新建模型（`name` / `model` / `baseUrl` / `apiKey?` / `visibility?`（`private\|shared\|public`）/ `sharedUserIds?` / `enabled?` / `temperature?` / `maxTokens?` / `reasoning?` / `supportsTools?` / `supportsVision?` / `extraBody?`）→ 201 `{ model }` |
-| PATCH | `/api/ai/models/:id` | 编辑模型（仅 owner；`apiKey` 留空保留原密钥，`clearApiKey: true` 清空）→ `{ model }` |
+| GET | `/api/ai/providers` | 当前用户可见的供应商 `{ providers }`（每个供应商内嵌当前用户可见的 `models`；自己的 + 被共享 + 公开） |
+| POST | `/api/ai/providers` | 新建供应商（`name` / `protocol`（仅 `openai`）/ `baseUrl` / `apiKey?` / `visibility?`（`private\|shared\|public`）/ `sharedUserIds?` / `enabled?`）→ 201 `{ provider }` |
+| PATCH | `/api/ai/providers/:id` | 编辑供应商（仅 owner；部分更新；`apiKey` 留空保留原密钥，`clearApiKey: true` 清空）→ `{ provider }` |
+| DELETE | `/api/ai/providers/:id` | 删除供应商（仅 owner）→ `{ ok: true }`；其下模型级联删除并清理默认模型偏好 |
+| POST | `/api/ai/providers/:id/models` | 在供应商下新建模型（仅 owner；`name` / `model` / `contextWindow?` / `maxOutputTokens?`（旧别名 `maxTokens`）/ `inputTypes?`（`text\|image\|audio\|video`，必含 `text`）/ `supportsTools?` / `temperature?` / `enabled?` / `reasoningLevels?`（自定义推理等级标签，保留输入顺序、去重，最多 12 个；单个 1~24 字符且不含空白 / 控制字符，如 `off` / `low` / `high` / `xhigh`）/ `reasoningMapping?`（等级 → 请求体顶层 JSON 补丁，缺省 `{"reasoning_effort":"<等级名>"}`，`off` / `none` 缺省为 `none`）/ `defaultReasoningLevel?`（须在已配置等级内；缺省优先 `off` / `none`，否则首个等级）/ `extraBody?`）→ 201 `{ model }` |
+| GET | `/api/ai/models` | 当前用户可用模型 `{ models, defaultModelId }`（`enabled` 为生效状态：模型与供应商均启用；`modelEnabled` 为模型自身开关） |
+| POST | `/api/ai/models` | 兼容旧扁平接口：带 `providerId` 时等价于在供应商下新建；不带时按 `providerName?`（缺省取 `name`）/ `baseUrl` / `apiKey` / `visibility` / `sharedUserIds` / `enabled`（`providerEnabled?` 优先）自动创建供应商再建模型；旧字段 `maxTokens` / `supportsVision` / `reasoning` 仍接受 → 201 `{ model }` |
+| PATCH | `/api/ai/models/:id` | 编辑模型（仅 owner；部分更新）；同时传供应商字段（`providerName` / `baseUrl` / `apiKey` / `clearApiKey` / `visibility` / `sharedUserIds` / `providerEnabled`）时一并更新所属供应商；`providerId` 可移动到自己的另一供应商 → `{ model }` |
 | DELETE | `/api/ai/models/:id` | 删除模型（仅 owner）→ `{ ok: true }` |
-| POST | `/api/ai/models/test` | 连通性探针（可传 `id` 复用已存值，或直接传表单值）→ `{ ok, latencyMs, message, checks: [{ key, ok, ms, message }] }`；带 `id` 时写回 `last_test_*` |
+| POST | `/api/ai/models/test` | 连通性探针（`id` 复用已存模型与所属供应商；`providerId` 复用供应商地址/密钥并允许覆盖表单值；`model` / `supportsTools` / `maxOutputTokens` / `temperature` / `reasoningLevels` / `reasoningMapping` / `defaultReasoningLevel` / `extraBody` 可直接传）→ `{ ok, latencyMs, message, checks: [{ key, ok, ms, message }] }`；带 `id` 时写回 `last_test_*` |
 | GET | `/api/ai/prefs` | 当前用户默认模型 `{ defaultModelId }` |
-| PUT | `/api/ai/prefs` | 设置默认模型 `{ defaultModelId }`（须为可用模型或 `null`） |
-| POST | `/api/ai/chat` | 对话 `{ modelId, ledgerId?, messages: [{ role, content }], image?: { dataUrl } }` → `{ reply, cards, model, usage }` |
+| PUT | `/api/ai/prefs` | 设置默认模型 `{ defaultModelId }`（须为模型与供应商均启用的可用模型或 `null`） |
+| POST | `/api/ai/chat` | 对话 `{ modelId, ledgerId?, messages: [{ role, content }], image?: { dataUrl }, reasoningLevel? }` → `{ reply, cards, model, reasoningLevel, usage }`（`reasoningLevel` 为本次实际使用的等级，未配置推理等级时为 `null`） |
 
 规则：
 
-- 可见性与权限：所有登录用户（含管理员）都可创建自己的模型；模型仅 owner 可见可改可删可测；`private` 仅 owner，`shared` 授权给 `sharedUserIds` 只读使用，`public` 所有登录用户可用。全局管理员不因角色自动获得他人模型权限。
-- **密钥只写不读**：响应只返回 `hasApiKey`；`baseUrl`、`extraBody`、`sharedUserIds` 仅 owner 可见；日志与错误信息不回显密钥。`baseUrl` 仅接受 `http`/`https`，不得带用户信息 / 查询串 / 片段。
-- `/api/ai/chat`：需登录；`ledgerId` 非空时须有该账本读权限（否则 404 `LEDGER_NOT_FOUND`）；`messages` ≤ 20 条、单条 ≤ 4000 字符、合计 ≤ 16000 字符、最后一条须为 `user`；`image.dataUrl` 仅 `image/png|jpeg|jpg|webp|gif` 且解码后 ≤ 8MB，模型须开启 `supportsVision`（否则 400 `AI_VISION_UNSUPPORTED`）。
+- 可见性与权限：供应商设置可见性（`private` 仅 owner；`shared` 授权给 `sharedUserIds`；`public` 所有登录用户）；对供应商可见即可见其下全部模型。供应商与模型仅 owner 可见地址 / 密钥 / 额外参数、可改可删可测；非 owner 访问统一 404（`AI_PROVIDER_NOT_FOUND` / `AI_MODEL_NOT_FOUND`）；全局管理员不因角色自动获得他人配置权限。
+- **密钥只写不读**：响应只返回 `hasApiKey`；`baseUrl`、`extraBody`、`reasoningMapping`、`sharedUserIds` 仅 owner 可见；日志与错误信息不回显密钥。`baseUrl` 仅接受 `http`/`https`，不得带用户信息 / 查询串 / 片段；`protocol` 目前仅支持 `openai`。
+- **请求体合并顺序**：基础字段（`model` / `messages` / `temperature` / `max_tokens` / `stream` / `tools` + `tool_choice`）→ 本次推理等级的 `reasoningMapping` 补丁（顶层字段）→ `extraBody`（顶层覆盖，优先级最高）。模型未配置推理等级时不发送任何推理参数；已配置时缺省用 `defaultReasoningLevel`（兼容字段，前端模型表单不再配置，未传时按 `off` / `none` / 首个等级推断），请求的 `reasoningLevel` 不在模型配置的等级列表（动态标签）内则 400。
+- **上下文预算**：`max_input_chars = (contextWindow − maxOutputTokens).clamp(2000, 60000)`（按 1 token ≈ 1 字符保守估算）；`messages` ≤ 20 条、单条 ≤ 4000 字符、最后一条须为 `user`、总字符数不超过该预算（超出 400，path `messages`）。
+- `/api/ai/chat`：需登录；`ledgerId` 非空时须有该账本读权限（否则 404 `LEDGER_NOT_FOUND`）；模型停用 400 `AI_MODEL_DISABLED`，供应商停用 400 `AI_PROVIDER_DISABLED`；`image.dataUrl` 仅 `image/png|jpeg|jpg|webp|gif` 且解码后 ≤ 8MB，模型 `inputTypes` 须含 `image`（否则 400 `AI_VISION_UNSUPPORTED`）。
 - 工具循环：模型开启 `supportsTools` 时最多 5 轮（`tools` + `tool_choice: "auto"`，最后一轮不带 `tools` 强制回答）；工具错误以 `{ ok: false, error }` 回传模型。工具：`get_ledger_overview`、`query_bills`、`category_stats`、`member_balances`、`find_duplicates`、`suggest_bill_draft`。
 - 草稿卡片：`suggest_bill_draft` 返回的 `cards[]` 元素为 `{ type: "bill_draft", ledgerId, ledgerName, title, amount, date, categoryId, categoryName, suggestedCategoryName, payerId, payerName, bearers: [{ memberId, name, amount }], note }`；**仅生成卡片、不落库**，前端「确认记账」打开账目表单核对后走 `POST /api/ledgers/:id/bills` 保存；只读成员调用时以工具错误拒绝。
-- 错误码：`AI_MODEL_NOT_FOUND`（404，含非 owner 修改/测试）、`AI_MODEL_DISABLED`（400）、`AI_VISION_UNSUPPORTED`（400）、`AI_UPSTREAM_ERROR`（502，不含密钥）；参数校验 400；未登录 401；写操作另需 `X-CSRF-Token`。
+- 错误码：`AI_PROVIDER_NOT_FOUND` / `AI_MODEL_NOT_FOUND`（404，含非 owner 修改/测试）、`AI_MODEL_DISABLED` / `AI_PROVIDER_DISABLED` / `AI_VISION_UNSUPPORTED`（400）、`AI_UPSTREAM_ERROR`（502，不含密钥）；参数校验 400；未登录 401；写操作另需 `X-CSRF-Token`。

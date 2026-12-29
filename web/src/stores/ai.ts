@@ -7,14 +7,17 @@ import type {
   AiBillDraftCard,
   AiModel,
   AiModelWritePayload,
+  AiProvider,
+  AiProviderWritePayload,
   AiTestPayload,
   AiTestResult,
 } from '@/api/ai'
 import { useAuthStore } from '@/stores/auth'
 
-/** 模型配置 Store：当前用户可见（自己的 + 共享 / 公开）的模型与默认模型 */
+/** 模型配置 Store：当前用户可见的供应商 / 模型（自己的 + 共享 / 公开）与默认模型 */
 export const useAiModelsStore = defineStore('aiModels', () => {
   const auth = useAuthStore()
+  const providers = ref<AiProvider[]>([])
   const models = ref<AiModel[]>([])
   const defaultModelId = ref<string | null>(null)
   const loaded = ref(false)
@@ -28,6 +31,7 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     () => auth.user?.id,
     (userId) => {
       if (userId !== loadedUserId) {
+        providers.value = []
         models.value = []
         defaultModelId.value = null
         loaded.value = false
@@ -39,7 +43,7 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     },
   )
 
-  /** 可用于对话的已启用模型 */
+  /** 可用于对话的已启用模型（模型与供应商均启用） */
   const availableModels = computed(() =>
     models.value.filter((model) => model.enabled),
   )
@@ -55,6 +59,16 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     return availableModels.value[0]?.id ?? null
   })
 
+  async function fetchAll(): Promise<void> {
+    const [modelsResult, providersResult] = await Promise.all([
+      aiApi.fetchAiModels(),
+      aiApi.fetchAiProviders(),
+    ])
+    models.value = modelsResult.models
+    defaultModelId.value = modelsResult.defaultModelId
+    providers.value = providersResult.providers
+  }
+
   async function ensureLoaded(force = false): Promise<void> {
     const userId = auth.user?.id
     if (userId == null) return
@@ -65,10 +79,14 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     loadError.value = ''
     loadPromise = (async () => {
       try {
-        const result = await aiApi.fetchAiModels()
+        const [modelsResult, providersResult] = await Promise.all([
+          aiApi.fetchAiModels(),
+          aiApi.fetchAiProviders(),
+        ])
         if (auth.user?.id !== userId) return
-        models.value = result.models
-        defaultModelId.value = result.defaultModelId
+        models.value = modelsResult.models
+        defaultModelId.value = modelsResult.defaultModelId
+        providers.value = providersResult.providers
         loaded.value = true
         loadedUserId = userId
       } catch (error) {
@@ -84,15 +102,41 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     return loadPromise
   }
 
-  function upsertModel(model: AiModel): void {
-    const index = models.value.findIndex((item) => item.id === model.id)
-    if (index >= 0) models.value.splice(index, 1, model)
-    else models.value.push(model)
+  /** 写操作后刷新列表；刷新失败不覆盖已有数据（下次进入页面会强制重新加载） */
+  async function refreshAfterMutation(): Promise<void> {
+    try {
+      await fetchAll()
+    } catch {
+      // 忽略：写操作本身已成功，列表会在下一次 ensureLoaded(true) 时同步
+    }
   }
 
-  async function createModel(payload: AiModelWritePayload): Promise<AiModel> {
-    const model = await aiApi.createAiModel(payload)
-    upsertModel(model)
+  async function createProvider(payload: AiProviderWritePayload): Promise<AiProvider> {
+    const provider = await aiApi.createAiProvider(payload)
+    await refreshAfterMutation()
+    return provider
+  }
+
+  async function updateProvider(
+    id: string,
+    payload: AiProviderWritePayload,
+  ): Promise<AiProvider> {
+    const provider = await aiApi.updateAiProvider(id, payload)
+    await refreshAfterMutation()
+    return provider
+  }
+
+  async function deleteProvider(id: string): Promise<void> {
+    await aiApi.deleteAiProvider(id)
+    await refreshAfterMutation()
+  }
+
+  async function createModel(
+    providerId: string,
+    payload: AiModelWritePayload,
+  ): Promise<AiModel> {
+    const model = await aiApi.createAiModel(providerId, payload)
+    await refreshAfterMutation()
     return model
   }
 
@@ -101,14 +145,13 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     payload: AiModelWritePayload,
   ): Promise<AiModel> {
     const model = await aiApi.updateAiModel(id, payload)
-    upsertModel(model)
+    await refreshAfterMutation()
     return model
   }
 
   async function deleteModel(id: string): Promise<void> {
     await aiApi.deleteAiModel(id)
-    models.value = models.value.filter((item) => item.id !== id)
-    if (defaultModelId.value === id) defaultModelId.value = null
+    await refreshAfterMutation()
   }
 
   async function setDefaultModel(id: string | null): Promise<void> {
@@ -120,19 +163,13 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     return aiApi.testAiModel(payload)
   }
 
-  /** 测试已保存模型后刷新列表（服务端会回写最近测试结果） */
-  async function refreshModel(id: string): Promise<void> {
-    try {
-      const result = await aiApi.fetchAiModels()
-      const found = result.models.find((item) => item.id === id)
-      if (found) upsertModel(found)
-      defaultModelId.value = result.defaultModelId
-    } catch {
-      // 刷新失败不覆盖已有列表，测试结果已由调用方展示
-    }
+  /** 测试已保存模型 / 供应商后刷新列表（服务端会回写最近测试结果） */
+  async function refreshModel(_id: string): Promise<void> {
+    await refreshAfterMutation()
   }
 
   return {
+    providers,
     models,
     defaultModelId,
     loaded,
@@ -141,6 +178,9 @@ export const useAiModelsStore = defineStore('aiModels', () => {
     availableModels,
     effectiveDefaultId,
     ensureLoaded,
+    createProvider,
+    updateProvider,
+    deleteProvider,
     createModel,
     updateModel,
     deleteModel,

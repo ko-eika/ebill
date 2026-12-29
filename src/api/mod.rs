@@ -179,6 +179,15 @@ pub(crate) fn api_router(state: AppState) -> Router<AppState> {
         )
         .route("/uploads", post(attachments::legacy_upload))
         .route("/uploads/{id}", get(attachments::get_upload))
+        .route(
+            "/ai/providers",
+            get(ai::list_providers).post(ai::create_provider),
+        )
+        .route(
+            "/ai/providers/{id}",
+            patch(ai::update_provider).delete(ai::delete_provider),
+        )
+        .route("/ai/providers/{id}/models", post(ai::create_provider_model))
         .route("/ai/models", get(ai::list_models).post(ai::create_model))
         .route("/ai/models/test", post(ai::test_model))
         .route(

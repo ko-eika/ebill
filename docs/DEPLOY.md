@@ -1,13 +1,13 @@
 # EikaBill 部署手册
 
-> 更新：2026-12-29（端口重新分配：默认与生产端口由 `3000` 调整为 `8101`，同机 FrpCert 面板为 `8100`，两者连续且 frpcert < ebill；容器内监听、宿主机映射、前端开发代理与 FrpCert 反代上游同步）。2026-12-28（统一发布方式：本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像，与 FrpCert 一致；部署目录不放源码；标准多阶段 `Dockerfile` 保留为备选；支持 `BASE_PATH` 子路径部署）。当前生产环境：**evo**（`192.168.1.8`），直连面板 `http://192.168.1.8:8101/ebill/`，经 FrpCert 反向代理的公网地址 `https://app.koeika.cn/ebill/`（反代只暴露 `/ebill/` 前缀，默认 `BASE_PATH=/ebill`）。适用范围：自托管单实例部署。
+> 更新：2026-12-30（`v0.7.2`：AI 模型配置重构为供应商 + 模型列表，复用 schema v11；从 `v0.7.1`（schema v10）升级时启动自动应用 `0003_ai_providers`，部署前先停容器备份 `DATA_DIR`）。2026-12-29（端口重新分配：默认与生产端口由 `3000` 调整为 `8101`，同机 FrpCert 面板为 `8100`，两者连续且 frpcert < ebill；容器内监听、宿主机映射、前端开发代理与 FrpCert 反代上游同步）。2026-12-28（统一发布方式：本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像，与 FrpCert 一致；部署目录不放源码；标准多阶段 `Dockerfile` 保留为备选；支持 `BASE_PATH` 子路径部署）。当前生产环境：**evo**（`192.168.1.8`），直连面板 `http://192.168.1.8:8101/ebill/`，经 FrpCert 反向代理的公网地址 `https://app.koeika.cn/ebill/`（反代只暴露 `/ebill/` 前缀，默认 `BASE_PATH=/ebill`）。适用范围：自托管单实例部署。
 > 契约与路线见 [PLAN.md](./PLAN.md)；当前状态见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 1. 产物说明
 
 - 前端 `web/dist` 在编译期由根 `build.rs` 内嵌进 Rust 二进制 `eikabill-server`；运行时只需单文件二进制 + 外部 `DATA_DIR`（默认 `data`，容器 `/data`）。
 - 路由（默认 `BASE_PATH=/ebill`）：`/ebill/` 提供内嵌 SPA 与静态资源；`/` 自动跳转 `/ebill/`；`/ebill/api/*` 为 JSON API；前端路由（如 `/ebill/users`）回退注入 `<base href="/ebill/">` 的 `index.html`；根路径只保留 `GET /api/health` 供健康检查。设 `BASE_PATH=/` 时面板与 API 均在根路径（`/api/*`）。
-- 数据库：SQLite v9（`eika-bill.db`，WAL + 外键）；附件文件在 `DATA_DIR/uploads/`。
+- 数据库：SQLite v11（`eika-bill.db`，WAL + 外键；v9 基线 + `0002_ai` + `0003_ai_providers`）；附件文件在 `DATA_DIR/uploads/`。
 - 运行镜像非 root（`eikabill`，uid/gid 10001），监听 `8101`，健康检查 `GET /api/health`。
 - 仓库提供两种镜像方式（与 FrpCert 一致）：
   - **evo 当前方式（第 2–3 节）**：本机 `x86_64-unknown-linux-musl` 交叉编译静态二进制 → 上传到部署目录 `image/` → `image/Dockerfile` 轻量镜像构建。**部署目录不放源码。**
@@ -133,7 +133,7 @@ DATA_DIR=./data PORT=8101 ./target/release/eikabill-server
 
 - **备份**：最稳妥是停服务后复制整个 `DATA_DIR`（确保 WAL 合并）；热备份用 `sqlite3 eika-bill.db ".backup backup/eika-bill.db"` 并同步复制 `uploads/`，不要直接 `cp` 正在写入的 WAL 库。
 - **恢复**：停服务 → 备份现有 `DATA_DIR` → 还原 `eika-bill.db` 与 `uploads/` → 启动服务。
-- **升级**：替换二进制/镜像并保留 `DATA_DIR`；当前 schema 为 v9，尚无自动版本迁移（新迁移机制属后续整改项）。
+- **升级**：替换二进制/镜像并保留 `DATA_DIR`；当前 schema 为 v11（`v0.7.2` 沿用 v11；从 `v0.7.1` 的 v10 升级会自动应用 `0003_ai_providers`，旧模型按供应商合并且保留模型 ID），启动时按 `src/db.rs` 的 `MIGRATIONS` 自动应用待执行迁移（新结构变更须追加 `migrations/NNNN_*.sql` 并登记）；部署前先停容器备份 `DATA_DIR`（如 `cp -a data data.bak-YYYYMMDD-vXYZ`）。
 - **旧库兼容**：低于 `user_version = 9` 的库 Rust 版会拒绝启动并提示先升级；可用历史版本 `v0.2.0`（Node 后端）启动迁移一次，再切回当前版本。
 - **回滚**：保留上一版二进制/镜像标签与升级前 `DATA_DIR` 备份；`.ebill` 导出可作为账本级额外备份（不含用户/会话）。
 

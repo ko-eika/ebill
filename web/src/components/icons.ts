@@ -202,3 +202,10 @@ export const RefreshIcon = icon([
   'M21 12a9 9 0 1 1-2.64-6.36',
   'M21 3v6h-6',
 ])
+
+/** 提示：信息 */
+export const InfoIcon = icon([
+  'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+  'M12 11v5',
+  'M12 8h.01',
+])

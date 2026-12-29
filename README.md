@@ -5,7 +5,7 @@
 
 EikaBill 是一个本地优先的个人 / 家庭共同账单管理系统：多账本、成员与权限、多级分类、付款与承担明细、结算、附件库，并支持开放账本交换格式 `.ebill` 的导出、导入与逐条差异决策。
 
-后端是 Rust 单二进制（编译期内嵌前端）+ SQLite，前端为 Vue 3 / TypeScript / Naive UI，默认挂在 `/ebill` 子路径（`BASE_PATH` 可配置，`/` 表示根路径）。当前版本 `v0.5.2`。
+后端是 Rust 单二进制（编译期内嵌前端）+ SQLite，前端为 Vue 3 / TypeScript / Naive UI，默认挂在 `/ebill` 子路径（`BASE_PATH` 可配置，`/` 表示根路径）。当前版本 `v0.7.2`。
 
 ## 功能特性
 

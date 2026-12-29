@@ -14,6 +14,11 @@
 
 - **rusqlite 锁**：连接是 `Arc<Mutex<Connection>>`；不要在持锁期间做 ZIP 解压/压缩、argon2 / scrypt 校验、文件流等重活（放 `spawn_blocking` 并在锁外完成）；锁中毒用 `unwrap_or_else(|e| e.into_inner())`。
 - **schema 版本与迁移**：`db.rs` 的 `migrate()` 按 `MIGRATIONS` 里的 `version` 递增顺序应用迁移，每条在单事务内执行 SQL + 写 `user_version` + 写 `schema_migrations` 记录，失败整体回滚；全新库（`user_version=0`）应用 v9 基线，已有库对 `version <= user_version` 的迁移**只补记记录、不重跑 SQL**（避免动生产结构）；`user_version < 9` 拒绝启动并提示先用 v0.2.0（Node 版）迁移，`> 最新` 也拒绝启动（防止旧程序打开新库）。改 schema 必须新增 `migrations/NNNN_*.sql` 并在 `MIGRATIONS` 登记递增 `version`，**不要改 `0001_baseline_v9.sql` 的语义**；已应用迁移的 checksum 与文件不一致只会告警，不要依赖它兜底。
+- **SQLite 重建表需关闭外键**：SQLite 不能在事务内切换 `PRAGMA foreign_keys`；涉及重建表 / 删除被引用旧表的迁移（如 v11 把扁平 `ai_models` 合并为供应商 + 模型）必须在事务外先关外键，迁移完成后恢复原状态并执行 `PRAGMA foreign_key_check`（有结果即报错）。`migrate()` 已统一包装这一流程。
+- **v11 模型→供应商数据映射**：旧 v10 模型按（`owner_id`、`base_url`、`visibility`、`enabled`、`api_key`、共享用户集合）签名分组合并为 `ai_providers`（id 为 `'p' || MIN(模型 id)`），**旧模型 ID 保持不变**，这样 `ai_user_prefs.default_model_id`、旧接口返回的 `id` 与前端缓存仍然有效；会话 / 模型请求一律通过模型所属供应商取地址与密钥。
+- **推理参数注入顺序**：上游请求体先写基础字段 → 再合并本次推理等级的 `reasoningMapping`（顶层补丁）→ 最后合并模型级 `extraBody`（`extraBody` 优先级最高）；不要再恢复「模型关闭推理就写死 `reasoning_effort: none`」的旧逻辑——旧模型兼容由迁移生成的 `reasoningMapping.off = {"reasoning_effort":"none"}` 表达，未配置推理等级的模型不发送任何推理参数。
+- **推理等级是动态标签，不要限定固定枚举**：`reasoningLevels` 允许模型自定义等级名（保留用户输入顺序，校验 1~24 字符、不含空白 / 控制字符、最多 12 个）；不同模型可能只支持部分等级（如仅 `none` / `low` / `high` 或带 `xhigh`），向不支持的模型传递错误等级会被上游拒绝，因此对话请求的 `reasoningLevel` 必须校验在模型已配置列表内，前端新增 / 编辑模型用动态标签输入，展示自定义等级时 `te()` 判断翻译键是否存在并回退原始标签，不要直接 `t('aiModels.reasoning.' + level)`。
+- **上下文预算**：按模型 `contextWindow − maxOutputTokens` 计算输入字符预算并 clamp 到 2000~60000（1 token ≈ 1 字符保守估算）；图片/工具消息不受 `supportsVision` 旧字段影响，视觉能力由 `inputTypes` 是否包含 `image` 推导。
 - **密码哈希兼容**：新哈希为 argon2id PHC（`$argon2id$...`，校验兼容 `{argon2}` 前缀）；旧 `scrypt$<salt base64url>$<hash base64url>`（N=16384,r=8,p=1,keylen=64，base64url 无填充）只保留校验，必须继续兼容 Node 夹具（测试里有固定夹具，别改参数）；仅**成功登录**后升为 argon2id，写回用 `WHERE id = ? AND password_hash = ?` 防并发覆盖。
 - **雪花 ID**：十进制字符串（41 位毫秒时间戳自 2020-01-01 + 10 位 `SNOWFLAKE_WORKER_ID` + 12 位序列）；时钟回拨最多等 2 秒；多实例必须不同 worker id；导入 `.ebill` 时所有实体重新分配本系统雪花 ID。
 - **金额**：库内一律「分」整数；最大余数法分摊保证合计精确（`money.rs::allocateCents`）；接口以元传输，前端显示两位小数；不要引入浮点金额运算。
@@ -49,6 +54,11 @@
 - **`n-upload` 包 `n-button` 会撑满整行**：助手输入区需 `.composer-upload { display: inline-flex; width: auto; flex-shrink: 0 }`，发送按钮 `.composer-send { flex-shrink: 0 }`，否则输入框被挤没。
 - **模板编译错误定位**：`<n-el v-else>` 内混用 `<template v-if>` 会报 “Element is missing end tag / Invalid end tag”，而 `vue-tsc` 可能只报一堆 TS6133 未使用变量；怀疑模板问题时用 `node -e` 调 `@vue/compiler-sfc` 的 `parse` / `compileTemplate` 直接定位。`v-else` 分支包内容用 `<template v-else><n-el>…</n-el></template>`。
 - **AI 草稿只返回卡片、不落库**：`suggest_bill_draft` 是只读计算（仍会校验写权限），保存统一走账目创建接口；卡片预填用 `BillFormModal` 的 `preset`，避免在助手页重写整套表单校验。
+- **AI 设置弹窗统一用 `SettingsModal` + `ai-form.css`**：新建 / 编辑供应商与模型弹窗共用 `components/ai/SettingsModal.vue` 外壳（头尾固定、正文滚动、右上角启用开关、底部错误条）与 `components/ai/ai-form.css`（`.ai-form` / `.ai-*` 命名空间），不要再在单个弹窗里重写弹窗外壳或两列栅格；新增字段直接按 `.ai-section` 分组 + 横向行。
+- **Naive 横向表单的必填星号**：`n-form-item` 用 `#label` 插槽时 Naive 的必填星号总排在插槽内容之后（会变成「标签 ⓘ *」）。统一 `label-placement="left"` + `:show-require-mark="false"`，由 `FieldLabel` 自绘星号并为非必填字段保留占位，保证所有标签文字左缘对齐；`n-form-item` 的左右网格由 `label-width` 控制（当前 148px）。
+- **AI 表单控件宽度统一与开关靠右**：模型 / 供应商弹窗的控制列统一为整行宽度，不要再用窄宽度容器（如旧的 `.ai-field-narrow`）——数字输入加 `:show-button="false"` 走整宽并保留后缀（`tokens`）；输入类型用 `.ai-choice-grid` 等分复选卡片，注意 Naive 的 `n-checkbox-group` 在表单空白列（flex）里会按内容收缩，需补 `.ai-form .n-checkbox-group { width: 100% }` 否则等分网格会退化成单列 88px；推理等级用 `.ai-tags-field` 整行输入框外壳；开关行用 `.ai-switch-row` 靠右缘对齐，与各输入框右缘同线。
+- **模型不再配置默认推理等级**：`ModelFormModal` 不展示也不提交 `defaultReasoningLevel`（后端为兼容仍接受该字段，未传时自动按 `off` / `none` / 首个等级推断，`AiModel.defaultReasoningLevel` 仅作响应兼容保留）；助手页推理等级选择器只列模型配置的等级，模型切换或当前值失效时默认选 `off` / `none` / 首个等级，对话请求显式传入 `reasoningLevel`，不要再加回「默认（…）」占位项或依赖模型默认等级。
+- **弹窗长表单的测试结果放在正文**：模型弹窗的「连接测试」独立成正文底部面板（状态 + 分项检查紧邻按钮），不要塞回 footer，否则测试结果会顶动底部按钮与弹窗高度。
 
 ## 测试与本机环境
 

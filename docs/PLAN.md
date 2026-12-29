@@ -14,8 +14,8 @@
 3. 对外开放格式：`.ebill` 标准 ZIP 归档（`manifest.json` + `ledger.json` + `files/<sha256>`），规范见 [EBILLE_FORMAT.md](./EBILLE_FORMAT.md)；导入支持 `new` / `replace` / `merge` 三种模式与逐条决策。
 4. 体验：深浅主题 + 8 组预设/自定义主题色、中英文 i18n、桌面/移动端响应式布局、附件库文件管理式交互、表单 IME 兼容。
 5. 交付：Rust 单二进制（编译期内嵌前端）、SQLite（WAL + 外键）、单容器非 root 运行、CI 门禁（typecheck/build/test）。
-6. 数据兼容：SQLite v9 基线 + 增量迁移（最新 v10），旧版 scrypt 密码摘要仍可登录（登录后自动升级为 argon2id）、`.ebill` v1 往返一致。
-7. AI 助手（preview）：用户自带 OpenAI 兼容模型（本机 LM Studio 等），模型私有 / 共享给指定用户 / 公开；助手基于账本真实数据回答并生成**账单草稿卡片**，用户核对后确认入账（助手不直接写库），支持小票/截图识图。
+6. 数据兼容：SQLite v9 基线 + 增量迁移（最新 v11），旧版 scrypt 密码摘要仍可登录（登录后自动升级为 argon2id）、`.ebill` v1 往返一致。
+7. AI 助手（v0.7.0 起，v0.7.2 重构为供应商 + 模型列表）：用户自带 OpenAI 兼容模型（本机 LM Studio 等），按供应商配置接口地址 / 协议 / 密钥与可见性（私有 / 共享给指定用户 / 公开），一个供应商下可配置多个模型（上下文窗口、最大输出、输入类型、动态推理等级与逐级参数映射）；助手基于账本真实数据回答并生成**账单草稿卡片**，用户核对后确认入账（助手不直接写库），支持小票/截图识图。
 
 ### 非目标（当前不做）
 
@@ -58,9 +58,9 @@
 - 单实例、无外部依赖；所有运行期数据在 `DATA_DIR`（默认 `data`，容器 `/data`），备份该目录即备份应用。
 - 前端产物编译期内嵌进二进制；本地开发由 Vite 把 `/ebill/api` 代理到后端（默认 `BASE_PATH=/ebill`）。
 
-## 4. 数据模型（SQLite v10）
+## 4. 数据模型（SQLite v11）
 
-> 最新 schema 版本 10：`0001_baseline_v9`（v9 基线）+ `0002_ai`（v10：`ai_models`、`ai_model_shares`、`ai_user_prefs`）。
+> 最新 schema 版本 11：`0001_baseline_v9`（v9 基线）+ `0002_ai`（v10：AI 模型 / 共享 / 偏好初版）+ `0003_ai_providers`（v11：供应商 + 模型列表）。
 
 | 表 | 主要列 / 关系 | 说明 |
 |---|---|---|
@@ -74,12 +74,13 @@
 | `uploads` | `id`, `name`, `mime`, `size`, `sha256`, `uploaded_by`, `created_at` | 上传附件元数据；磁盘文件 `DATA_DIR/uploads/<id>` |
 | `ledger_attachments` | `ledger_id`, `upload_id`, `name`, `folder_id?`, … | 账本附件库（内容 sha256 去重、文件夹） |
 | `ledger_attachment_folders` | `id`, `ledger_id`, `name`, … | 附件文件夹 |
-| `ai_models`（v10） | `id`, `owner_id`, `name`, `base_url`, `api_key`, `model`, `temperature`, `max_tokens`, `reasoning`, `supports_tools`, `supports_vision`, `extra_body`, `enabled`, `visibility`（`private`/`shared`/`public`）, `last_test_at/ok/message`, `created_at`, `updated_at` | AI 模型配置；`api_key` 只写不读 |
-| `ai_model_shares`（v10） | `model_id`, `user_id`, `created_at`（PK `(model_id, user_id)`） | `visibility = shared` 时授权的用户 |
+| `ai_providers`（v11） | `id`, `owner_id`, `name`, `protocol`（`openai`）, `base_url`, `api_key`, `enabled`, `visibility`（`private`/`shared`/`public`）, `created_at`, `updated_at` | AI 供应商（接口地址 / 密钥 / 协议 / 可见性 / 启用）；`api_key` 只写不读 |
+| `ai_provider_shares`（v11） | `provider_id`, `user_id`, `created_at`（PK `(provider_id, user_id)`） | `visibility = shared` 时授权的用户 |
+| `ai_models`（v11） | `id`, `provider_id`（`ON DELETE CASCADE`）, `name`, `model`, `context_window`, `max_output_tokens`, `input_types`（JSON：`text`/`image`/`audio`/`video`）, `reasoning_levels`（JSON 数组）, `reasoning_mapping`（JSON：等级 → 请求体顶层补丁）, `default_reasoning_level`, `supports_tools`, `temperature`, `extra_body`, `enabled`, `last_test_at/ok/message`, `created_at`, `updated_at` | 模型配置；挂在供应商下，一个供应商可配置多个模型 |
 | `ai_user_prefs`（v10） | `user_id` PK, `default_model_id`（`ON DELETE SET NULL`）, `updated_at` | 每个用户的默认助手模型 |
 
 - 所有实体主键均为雪花十进制字符串（见 [ID_SPEC.md](./ID_SPEC.md)）；金额以「分」整数存储/计算，接口以「元」传输。
-- 迁移历史：`v7` 附件库与内容哈希；`v8` 付款明细/承担明细模型；`v9` 基线；`v10` AI 模型 / 共享 / 偏好（2026-12-29，preview）。`user_version < 9` 的旧库需先用 `v0.2.0`（Node 版）迁移。
+- 迁移历史：`v7` 附件库与内容哈希；`v8` 付款明细/承担明细模型；`v9` 基线；`v10` AI 模型 / 共享 / 偏好（2026-12-29，已随 v0.7.0 发布）；`v11` AI 供应商 + 模型列表（2026-12-29，已随 v0.7.2 发布：旧模型按供应商签名合并迁移、保留模型 ID、`ai_model_shares` 合并到 `ai_provider_shares`）。`user_version < 9` 的旧库需先用 `v0.2.0`（Node 版）迁移。
 - 数据库连接：`rusqlite` + `Arc<Mutex<Connection>>`；重活（ZIP、argon2 / scrypt、大导入导出）在 `spawn_blocking` 执行；写操作使用事务。
 
 ## 5. 接口与契约
@@ -92,7 +93,7 @@
 - `.ebill`：`GET /api/ledgers/{id}/export`、`POST /api/ledgers/import/plan`、`POST /api/ledgers/import`（raw body，100 MB 上限，`X-Ebill-Decisions` 提交逐条决策）。
 - 附件：`POST /api/uploads`（base64 JSON，≤10 MB）、`GET /api/uploads/{id}`、账本附件库接口。
 - 健康检查：`GET /api/health`。
-- AI（preview）：`/api/ai/models`（GET/POST）、`/api/ai/models/test`（POST）、`/api/ai/models/:id`（PATCH/DELETE）、`/api/ai/prefs`（GET/PUT）、`/api/ai/chat`（POST）；密钥只写不读、模型仅 owner 可改可删可测、可见性 `private/shared/public`；详见 [API.md](./API.md)「AI 模型与账单助手」。
+- AI（v0.7.2）：`/api/ai/providers`（GET/POST）、`/api/ai/providers/:id`（PATCH/DELETE）、`/api/ai/providers/:id/models`（POST）、`/api/ai/models`（GET/POST，POST 兼容旧扁平写法）、`/api/ai/models/test`（POST）、`/api/ai/models/:id`（PATCH/DELETE）、`/api/ai/prefs`（GET/PUT）、`/api/ai/chat`（POST）；密钥只写不读、供应商与模型仅 owner 可改可删可测、可见性与共享上移到供应商；模型支持上下文窗口、最大输出、输入类型、动态推理等级标签（自定义名称、保留顺序、逐级 JSON 参数映射）；`defaultReasoningLevel` 为后端兼容字段（前端不再配置，未传时按 `off` / `none` / 首个等级推断）；详见 [API.md](./API.md)「AI 供应商、模型与账单助手」。
 - 安全基线（v0.5.0 已实现）：会话绑定 CSRF（非安全方法校验 `X-CSRF-Token`）、移除 permissive CORS、`GET /api/uploads/{id}` 按上传者/可读账本成员授权（否则 404）、登录失败限速（429 + `Retry-After`）、安全响应头与 tracing 请求日志。见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 6. 安全与隐私基线
@@ -117,10 +118,11 @@
 | `v0.5.1` | 页面回归修复 | 图表模板 ref 解包（`n-el` 组件实例 `$el`）、侧栏品牌按钮叠放样式修复（PATCH，2026-12-29 已发布） |
 | `v0.5.2` | PDF 预览、导出与账本权限修复 | 上传文件读取响应改 `X-Frame-Options: SAMEORIGIN`；导出缺失附件跳过并清理引用、增加导出反馈；全局管理员不再默认访问账本、所有者最高权限、分类与附件敏感操作权限细化；适配 108 项 API 回归（PATCH，2026-12-29 已发布并部署 evo） |
 | `v0.6.0` | 增量迁移器、argon2id 密码升级与弹窗拆分 | 编号增量迁移器（`MIGRATIONS` + `schema_migrations`，EB-14）；argon2id 密码哈希并支持旧 scrypt 登录后渐升（EB-13）；`BillFormModal` / `ImportLedgerModal` 拆分子组件并补齐模板回调类型注解（MINOR，2026-12-29 已发布并部署 evo） |
-| `v0.7.0` | AI 模型管理与 AI 账单助手 | 模型管理页 `/ai/models`（私有/指定用户/公开可见性、密钥只写不读、连通性探针、默认模型）；账单助手 `/ai/assistant`（工具循环、草稿卡片确认后入账、小票/截图识图、图片压缩）；v10 迁移 `migrations/0002_ai.sql`（`ai_models` / `ai_model_shares` / `ai_user_prefs`）（MINOR，2026-12-29 已发布） |
-| `v0.7.1` | 后端模块化重构 | `src/` 整理为 `api/` HTTP 层（路由装配、中间件、静态资源、按资源处理器）+ 领域目录（`auth` / `users` / `ledgers` / `attachments` / `ebill` / `ai`）+ 顶层公共基础；拆分原 1550 行 `ai_chat.rs` 与 1405 行 `ledgers_routes.rs`、拆分 `ebill.rs`；清理死代码占位函数；行为零变更（PATCH，2026-12-29 已发布） |
+| `v0.7.0` | AI 模型管理与 AI 账单助手 | 模型管理页 `/ai/models`（私有/指定用户/公开可见性、密钥只写不读、连通性探针、默认模型）；账单助手 `/ai/assistant`（工具循环、草稿卡片确认后入账、小票/截图识图、图片压缩）；v10 迁移 `migrations/0002_ai.sql`（`ai_models` / `ai_model_shares` / `ai_user_prefs`）（MINOR，2026-12-29 已发布：`master` 发布提交 `1a2c74a` + 附注标签 `v0.7.0`） |
+| `v0.7.1` | 后端模块化重构 | `src/` 整理为 `api/` HTTP 层（路由装配、中间件、静态资源、按资源处理器）+ 领域目录（`auth` / `users` / `ledgers` / `attachments` / `ebill` / `ai`）+ 顶层公共基础；拆分原 1550 行 `ai_chat.rs` 与 1405 行 `ledgers_routes.rs`、拆分 `ebill.rs`；清理死代码占位函数；行为零变更（PATCH，2026-12-29 已发布：`master` 发布提交 `fb48b17` + 附注标签 `v0.7.1`） |
+| `v0.7.2` | AI 模型配置重构为供应商 + 模型列表与设置表单重排 | 模型配置改为「供应商（接口地址 / 协议 / 密钥 / 可见性与共享 / 启用）+ 模型列表」；模型扩展上下文窗口、最大输出、输入类型、动态推理等级与逐级参数映射；对话支持 `reasoningLevel` 与上下文预算裁剪；v11 迁移合并旧模型并保留模型 ID；旧扁平接口与旧字段兼容；模型 / 供应商弹窗统一为 `SettingsModal` + `ai-form` 横向行式布局并移除前端默认推理等级配置（PATCH，2026-12-30 已发布：`master` 发布提交 + 附注标签 `v0.7.2`） |
 
-> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` → `v0.6.0` → `v0.7.0` → `v0.7.1` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
+> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` → `v0.6.0` → `v0.7.0` → `v0.7.1` → `v0.7.2` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
 
 ### v0.5.0 交付说明（安全基线与工程门禁，2026-12-29 已发布）
 
@@ -131,7 +133,7 @@
 
 > 已并入 `v0.4.0`：统一仓库布局迁移、统一发布方式（交叉编译 + 轻量镜像）、可配置 `BASE_PATH`（运行时 `<base href>` 注入）。
 
-### AI 模型管理与账单助手（`v0.7.0` 已发布）
+### AI 模型管理与账单助手（`v0.7.0` 已发布，`1a2c74a`）
 
 首期（2026-12-29 随 `v0.7.0` 发布）：
 
@@ -141,7 +143,15 @@
 4. **小票 / 截图识别**：支持 `supportsVision` 的模型在对话中附带一张图片（前端压缩，≤8MB），识别后直接生成草稿卡片走同一确认流程。
 5. **验证**：`tests/ai.rs` 4 项集成测试（mock 上游）+ 本机 LM Studio `qwen/qwen3.5-9b` 实测（探针 8.9s、问账 14.0s、草稿 13.1s、小票识图 18.3s，浏览器端到端确认入账）。
 
-### 后端模块化重构（`v0.7.1` 已发布）
+### 供应商 + 模型列表重构（`v0.7.2` 已发布）
+
+- **供应商 + 模型列表**：模型配置从扁平结构改为「供应商（接口地址 / 协议 / 密钥 / 可见性与共享 / 启用）+ 模型列表（一个供应商下多个模型）」；模型配置扩展 `contextWindow`、`maxOutputTokens`、`inputTypes`（text/image/audio/video）、`reasoningLevels`（动态标签，无固定枚举，1~24 字符、最多 12 个、保序去重）、`reasoningMapping`（等级 → 请求体顶层 JSON 补丁），保留 `supportsTools`、`temperature`、`extraBody` 与最近测试结果；`supportsVision` 由 `inputTypes` 含 `image` 推导；`defaultReasoningLevel` 保留为后端兼容字段（默认等级缺省优先 `off` / `none`，否则首个等级）。
+- **对话适配**：`/api/ai/chat` 新增 `reasoningLevel`（未配置等级不发送推理参数，缺省用兼容的默认等级，请求等级不在模型已配置列表内返回 400），响应返回实际 `reasoningLevel`；按 `contextWindow − maxOutputTokens` 计算上下文预算裁剪消息；请求体合并顺序为「基础字段 → 推理等级映射 → `extraBody`」；输入类型不含 `image` 时带图返回 `AI_VISION_UNSUPPORTED`；模型 / 供应商停用分别返回 `AI_MODEL_DISABLED` / `AI_PROVIDER_DISABLED`。
+- **兼容**：迁移 v11 合并旧模型为供应商且保留模型 ID；旧扁平 `/api/ai/models` 写入仍可用（自动建供应商、接受 `maxTokens` / `supportsVision` / `reasoning` 旧字段）；旧探针请求与旧会话请求行为保持兼容。
+- **前端**：`/ai/models` 改为供应商分组视图（新建 / 编辑 / 删除供应商、供应商下新增 / 编辑 / 删除 / 测试模型）；模型与供应商弹窗统一为 `SettingsModal` 外壳 + `ai-form` 横向行式表单（标签不超过四字、列宽 124px、图标悬浮提示、必填星号对齐；控件整行等宽与开关靠右；输入类型四等分复选卡片；推理等级动态标签；推理映射与额外参数为整宽 JSON 文本域并支持格式化；连接测试在正文独立面板展示）；新增 / 编辑模型不再配置默认推理等级；`/ai/assistant` 推理等级下拉只列模型配置的等级，切换模型自动选 `off` / `none` / 首个等级并由用户切换，对话时显式传入；模型选项显示「供应商 / 模型」。
+- **发布级别说明**：本次是对 `v0.7.0` AI 能力的延续与内部重构，旧数据自动迁移、旧接口兼容，未占用 `v0.8.0` 里程碑，按 PATCH（`v0.7.2`）发布；`v0.8.0` 起仍按下方后续功能规划执行。
+
+### 后端模块化重构（`v0.7.1` 已发布，`fb48b17`）
 
 `src/` 顶层只保留 `main.rs` / `lib.rs` 与公共基础（`config` / `db` / `error` / `state` / `models` / `permissions` / `validation` / `util` / `snowflake` / `embedded`）；HTTP 层集中在 `api/`（`mod.rs` 路由装配与全局中间件、`static_assets.rs`、处理器 `auth` / `users` / `ledgers` / `attachments` / `ebill` / `ai`）；领域按目录聚合：`auth/`、`users/`、`ledgers/{data,rules}`、`attachments/`、`ebill/{types,archive,plan,import,export}`、`ai/{client,models,context,prompt,tools,chat}`。处理器只做参数提取 → 调领域逻辑 → 映射错误 → 返回 JSON；行为与对外接口零变更，36 项 Rust 测试、clippy、fmt 与前端构建通过。
 

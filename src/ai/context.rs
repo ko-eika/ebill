@@ -15,7 +15,16 @@ pub(crate) const MAX_MESSAGES: usize = 20;
 
 pub(crate) const MAX_MESSAGE_CHARS: usize = 4000;
 
-pub(crate) const MAX_TOTAL_CHARS: usize = 16000;
+/// 上下文预算的下限 / 上限（字符数；按 1 token ≈ 1 字符保守估算）。
+pub(crate) const MIN_INPUT_CHARS: usize = 2000;
+pub(crate) const MAX_INPUT_CHARS: usize = 60_000;
+
+/// 按模型配置的上下文窗口与最大输出计算历史消息可用的字符预算。
+/// 至少保留 2000 字符，最多 60000 字符（避免异常配置放大请求体）。
+pub(crate) fn max_input_chars(context_window: i64, max_output_tokens: i64) -> usize {
+    let budget = context_window.saturating_sub(max_output_tokens).max(0);
+    (budget as usize).clamp(MIN_INPUT_CHARS, MAX_INPUT_CHARS)
+}
 
 pub(crate) const MAX_IMAGE_BYTES: usize = 8_000_000;
 
@@ -30,6 +39,9 @@ pub(crate) struct ChatReq {
     pub(crate) messages: Vec<ChatMessage>,
     #[serde(default)]
     pub(crate) image: Option<ChatImage>,
+    /// 本次对话使用的推理等级（需在模型配置的推理等级中）；缺省使用模型默认等级。
+    #[serde(default)]
+    pub(crate) reasoning_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

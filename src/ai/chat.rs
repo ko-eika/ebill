@@ -4,14 +4,14 @@ use serde_json::{json, Value};
 
 use super::context::*;
 use crate::ai::client::*;
-use crate::ai::models::require_accessible_model;
+use crate::ai::models::{require_accessible_model, AiModelRow, ReasoningConfig};
 use crate::ai::prompt::system_prompt;
 use crate::ai::tools::{run_tool, tools_definition};
 use crate::error::{ApiError, ApiResult};
 use crate::models::PublicUser;
 use crate::state::AppState;
 
-pub(crate) fn validate_messages(req: &ChatReq, model_supports_vision: bool) -> ApiResult<()> {
+pub(crate) fn validate_messages(req: &ChatReq, model: &AiModelRow) -> ApiResult<()> {
     if req.messages.is_empty() {
         return Err(ApiError::validation("messages", "消息不能为空"));
     }
@@ -32,19 +32,23 @@ pub(crate) fn validate_messages(req: &ChatReq, model_supports_vision: bool) -> A
         }
         total_chars += chars;
     }
-    if total_chars > MAX_TOTAL_CHARS {
-        return Err(ApiError::validation("messages", "对话内容过长，请新开对话"));
+    let budget = max_input_chars(model.context_window, model.max_output_tokens);
+    if total_chars > budget {
+        return Err(ApiError::validation(
+            "messages",
+            format!("对话内容过长（超出当前模型上下文容量约 {budget} 字符），请新开对话或缩短输入"),
+        ));
     }
     let last = req.messages.last().expect("非空已检查");
     if last.role != "user" {
         return Err(ApiError::validation("messages", "最后一条消息需由用户发送"));
     }
     if let Some(image) = &req.image {
-        if !model_supports_vision {
+        if !model.supports_vision() {
             return Err(ApiError::new(
                 400,
                 "AI_VISION_UNSUPPORTED",
-                "当前模型未开启视觉能力，无法识别图片",
+                "当前模型未配置图片输入能力，无法识别图片",
             ));
         }
         validate_image(&image.data_url)?;
@@ -59,25 +63,37 @@ pub(crate) async fn run_ai_chat(
     user: &PublicUser,
     req: ChatReq,
 ) -> ApiResult<Value> {
-    let (model_row, ctx) = {
+    let (access, ctx) = {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
-        let model_row = require_accessible_model(&conn, &user.id, &req.model_id)?;
-        if !model_row.enabled {
+        let access = require_accessible_model(&conn, &user.id, &req.model_id)?;
+        if !access.model.enabled {
             return Err(ApiError::new(400, "AI_MODEL_DISABLED", "该模型已停用"));
         }
-        validate_messages(&req, model_row.supports_vision)?;
+        if !access.provider.enabled {
+            return Err(ApiError::new(
+                400,
+                "AI_PROVIDER_DISABLED",
+                "该模型所属供应商已停用",
+            ));
+        }
+        validate_messages(&req, &access.model)?;
         let ctx = load_context(&conn, user, req.ledger_id.as_deref())?;
-        (model_row, ctx)
+        (access, ctx)
     };
+    let model_row = &access.model;
+    let provider = &access.provider;
+    let (reasoning_level, reasoning_patch) = ReasoningConfig::from_row(model_row)
+        .resolve(req.reasoning_level.as_deref())
+        .map_err(|msg| ApiError::validation("reasoningLevel", msg))?;
 
     let extra_body = parse_extra_body(&model_row.extra_body).ok().flatten();
     let cfg = UpstreamModel {
-        base_url: model_row.base_url.clone(),
-        api_key: model_row.api_key.clone(),
+        base_url: provider.base_url.clone(),
+        api_key: provider.api_key.clone(),
         model: model_row.model.clone(),
         temperature: model_row.temperature,
-        max_tokens: model_row.max_tokens,
-        reasoning: model_row.reasoning,
+        max_tokens: model_row.max_output_tokens,
+        reasoning_patch,
         extra_body,
     };
     let client = build_client(CHAT_TIMEOUT_SECS)
@@ -218,6 +234,7 @@ pub(crate) async fn run_ai_chat(
         "reply": reply.trim(),
         "cards": cards,
         "model": model_row.model,
+        "reasoningLevel": reasoning_level,
         "usage": usage,
     }))
 }

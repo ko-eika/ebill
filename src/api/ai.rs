@@ -1,4 +1,4 @@
-//! AI 模型管理与账单助手 HTTP 处理器（`/api/ai/*`）。
+//! AI 供应商与模型管理、连通性探针与账单助手 HTTP 处理器（`/api/ai/*`）。
 
 use std::time::Instant;
 
@@ -20,75 +20,44 @@ use crate::state::AppState;
 use crate::util::now_ms;
 use crate::validation::*;
 
-pub async fn list_models(
+// ---------- 供应商 ----------
+
+pub async fn list_providers(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> ApiResult<Response> {
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    let sql = format!(
-        "SELECT {MODEL_SELECT_COLUMNS} FROM ai_models m
-         WHERE m.owner_id = ?1 OR m.visibility = 'public'
-            OR (m.visibility = 'shared' AND EXISTS (
-                SELECT 1 FROM ai_model_shares s WHERE s.model_id = m.id AND s.user_id = ?1))
-         ORDER BY CASE WHEN m.owner_id = ?1 THEN 0 ELSE 1 END, m.updated_at DESC, m.rowid DESC"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows: Vec<AiModelRow> = stmt
-        .query_map([&user.id], map_model_row)?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut models = Vec::with_capacity(rows.len());
-    for row in &rows {
-        models.push(model_json(&conn, row, &user.id)?);
+    let rows = list_accessible_providers(&conn, &user.id)?;
+    let mut providers = Vec::with_capacity(rows.len());
+    for provider in &rows {
+        let mut value = provider_json(&conn, provider, &user.id)?;
+        let models = provider_model_rows(&conn, &provider.id)?;
+        let mut model_values = Vec::with_capacity(models.len());
+        for model in &models {
+            model_values.push(model_json(&conn, model, provider, &user.id)?);
+        }
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("models".to_string(), Value::Array(model_values));
+        }
+        providers.push(value);
     }
-    let default_model_id = load_default_model_id(&conn, &user.id)?;
-    Ok(json_response(
-        200,
-        &json!({ "models": models, "defaultModelId": default_model_id }),
-        None,
-    ))
+    Ok(json_response(200, &json!({ "providers": providers }), None))
 }
 
-pub async fn create_model(
+pub async fn create_provider(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     body: Bytes,
 ) -> ApiResult<Response> {
     let user = auth.require()?;
-    let req: ModelWriteReq = parse_json(&body)?;
+    let req: ProviderWriteReq = parse_json(&body)?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    let input = validate_model_req(&conn, &user.id, req)?;
+    let input = validate_provider_create(&conn, &user.id, &req)?;
     let id = state.next_id()?;
     let now = now_ms();
     conn.execute("BEGIN", [])?;
-    let result = (|| -> ApiResult<()> {
-        conn.execute(
-            "INSERT INTO ai_models (id, owner_id, name, base_url, api_key, model, temperature,
-                max_tokens, reasoning, supports_tools, supports_vision, extra_body, enabled,
-                visibility, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-            params![
-                id,
-                user.id,
-                input.name,
-                input.base_url,
-                apply_key_change(&input.key_change, ""),
-                input.model,
-                input.temperature,
-                input.max_tokens,
-                input.reasoning as i64,
-                input.supports_tools as i64,
-                input.supports_vision as i64,
-                input.extra_body,
-                input.enabled as i64,
-                input.visibility,
-                now,
-                now
-            ],
-        )?;
-        replace_shares(&conn, &id, &input.visibility, &input.shared_user_ids, now)?;
-        Ok(())
-    })();
+    let result = insert_provider_row(&conn, &id, &user.id, &input, now);
     match result {
         Ok(()) => {
             conn.execute("COMMIT", [])?;
@@ -98,15 +67,204 @@ pub async fn create_model(
             return Err(e);
         }
     }
-    let row = get_model_row(&conn, &id)?
-        .ok_or_else(|| ApiError::not_found("AI_MODEL_NOT_FOUND", "模型不存在"))?;
+    let row = get_provider_row(&conn, &id)?
+        .ok_or_else(|| ApiError::not_found("AI_PROVIDER_NOT_FOUND", "供应商不存在"))?;
     Ok(json_response(
         201,
-        &json!({ "model": model_json(&conn, &row, &user.id)? }),
+        &json!({ "provider": provider_json(&conn, &row, &user.id)? }),
         None,
     ))
 }
 
+pub async fn update_provider(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let req: ProviderWriteReq = parse_json(&body)?;
+    let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let existing = require_owned_provider(&conn, &user.id, &id)?;
+    let input = validate_provider_update(&conn, &user.id, &existing, &req)?;
+    let now = now_ms();
+    conn.execute("BEGIN", [])?;
+    let result = update_provider_row(&conn, &existing.id, &existing.api_key, &input, now);
+    match result {
+        Ok(()) => {
+            conn.execute("COMMIT", [])?;
+        }
+        Err(e) => {
+            let _ = conn.execute("ROLLBACK", []);
+            return Err(e);
+        }
+    }
+    let row = get_provider_row(&conn, &id)?
+        .ok_or_else(|| ApiError::not_found("AI_PROVIDER_NOT_FOUND", "供应商不存在"))?;
+    Ok(json_response(
+        200,
+        &json!({ "provider": provider_json(&conn, &row, &user.id)? }),
+        None,
+    ))
+}
+
+pub async fn delete_provider(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    require_owned_provider(&conn, &user.id, &id)?;
+    conn.execute("DELETE FROM ai_providers WHERE id = ?1", [&id])?;
+    Ok(json_response(200, &json!({ "ok": true }), None))
+}
+
+// ---------- 模型 ----------
+
+pub async fn list_models(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let rows = list_accessible_models(&conn, &user.id)?;
+    let mut models = Vec::with_capacity(rows.len());
+    for item in &rows {
+        models.push(model_json(&conn, &item.model, &item.provider, &user.id)?);
+    }
+    let default_model_id = load_default_model_id(&conn, &user.id)?;
+    Ok(json_response(
+        200,
+        &json!({ "models": models, "defaultModelId": default_model_id }),
+        None,
+    ))
+}
+
+fn provider_req_from_model_req(req: &ModelWriteReq) -> ProviderWriteReq {
+    ProviderWriteReq {
+        name: req.provider_name.clone(),
+        protocol: None,
+        base_url: req.base_url.clone(),
+        api_key: req.api_key.clone(),
+        clear_api_key: req.clear_api_key,
+        enabled: req.provider_enabled,
+        visibility: req.visibility.clone(),
+        shared_user_ids: req.shared_user_ids.clone(),
+    }
+}
+
+/// `POST /api/ai/models`：
+/// - 带 `providerId`：在该供应商下新建模型（新接口）；
+/// - 不带 `providerId`：兼容旧版扁平接口（请求同时携带供应商连接字段），自动创建供应商后再建模型。
+pub async fn create_model(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let req: ModelWriteReq = parse_json(&body)?;
+    let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_ms();
+    let provider_id_opt = req
+        .provider_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let model_id = if let Some(provider_id) = provider_id_opt {
+        require_owned_provider(&conn, &user.id, provider_id)?;
+        let fields = create_model_fields(&req, false)?;
+        let id = state.next_id()?;
+        conn.execute("BEGIN", [])?;
+        let result = insert_model_row(&conn, &id, provider_id, &fields, now);
+        match result {
+            Ok(()) => {
+                conn.execute("COMMIT", [])?;
+            }
+            Err(e) => {
+                let _ = conn.execute("ROLLBACK", []);
+                return Err(e);
+            }
+        }
+        id
+    } else {
+        // 旧版扁平接口兼容：供应商名缺省沿用模型名
+        let mut provider_req = provider_req_from_model_req(&req);
+        if provider_req
+            .name
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
+            provider_req.name = req.name.clone();
+        }
+        let provider_fields = validate_provider_create(&conn, &user.id, &provider_req)?;
+        let fields = create_model_fields(&req, true)?;
+        let provider_id = state.next_id()?;
+        let model_id = state.next_id()?;
+        conn.execute("BEGIN", [])?;
+        let result = (|| -> ApiResult<()> {
+            insert_provider_row(&conn, &provider_id, &user.id, &provider_fields, now)?;
+            insert_model_row(&conn, &model_id, &provider_id, &fields, now)
+        })();
+        match result {
+            Ok(()) => {
+                conn.execute("COMMIT", [])?;
+            }
+            Err(e) => {
+                let _ = conn.execute("ROLLBACK", []);
+                return Err(e);
+            }
+        }
+        model_id
+    };
+
+    let saved = get_model_with_provider(&conn, &model_id)?
+        .ok_or_else(|| ApiError::not_found("AI_MODEL_NOT_FOUND", "模型不存在"))?;
+    Ok(json_response(
+        201,
+        &json!({ "model": model_json(&conn, &saved.model, &saved.provider, &user.id)? }),
+        None,
+    ))
+}
+
+/// `POST /api/ai/providers/{id}/models`：在指定供应商下新建模型。
+pub async fn create_provider_model(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(provider_id): Path<String>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let req: ModelWriteReq = parse_json(&body)?;
+    let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    require_owned_provider(&conn, &user.id, &provider_id)?;
+    let fields = create_model_fields(&req, false)?;
+    let id = state.next_id()?;
+    let now = now_ms();
+    conn.execute("BEGIN", [])?;
+    let result = insert_model_row(&conn, &id, &provider_id, &fields, now);
+    match result {
+        Ok(()) => {
+            conn.execute("COMMIT", [])?;
+        }
+        Err(e) => {
+            let _ = conn.execute("ROLLBACK", []);
+            return Err(e);
+        }
+    }
+    let saved = get_model_with_provider(&conn, &id)?
+        .ok_or_else(|| ApiError::not_found("AI_MODEL_NOT_FOUND", "模型不存在"))?;
+    Ok(json_response(
+        201,
+        &json!({ "model": model_json(&conn, &saved.model, &saved.provider, &user.id)? }),
+        None,
+    ))
+}
+
+/// `PATCH /api/ai/models/{id}`：按需更新模型字段（缺省保持原值）；
+/// 兼容旧版扁平表单：请求里带供应商字段（baseUrl / apiKey / visibility / sharedUserIds 等）时一并更新所属供应商。
 pub async fn update_model(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -117,37 +275,43 @@ pub async fn update_model(
     let req: ModelWriteReq = parse_json(&body)?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let existing = require_owned_model(&conn, &user.id, &id)?;
-    let input = validate_model_req(&conn, &user.id, req)?;
+    let provider_input = if req.has_provider_fields() {
+        let provider_req = provider_req_from_model_req(&req);
+        Some(validate_provider_update(
+            &conn,
+            &user.id,
+            &existing.provider,
+            &provider_req,
+        )?)
+    } else {
+        None
+    };
+    let new_provider_id = match req
+        .provider_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(pid) if pid != existing.model.provider_id => {
+            require_owned_provider(&conn, &user.id, pid)?;
+            pid.to_string()
+        }
+        _ => existing.model.provider_id.clone(),
+    };
+    let fields = update_model_fields(&existing.model, &req)?;
     let now = now_ms();
-    let api_key = apply_key_change(&input.key_change, &existing.api_key);
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
-        conn.execute(
-            "UPDATE ai_models SET name = ?1, base_url = ?2, api_key = ?3, model = ?4,
-                temperature = ?5, max_tokens = ?6, reasoning = ?7, supports_tools = ?8,
-                supports_vision = ?9, extra_body = ?10, enabled = ?11, visibility = ?12,
-                updated_at = ?13
-             WHERE id = ?14 AND owner_id = ?15",
-            params![
-                input.name,
-                input.base_url,
-                api_key,
-                input.model,
-                input.temperature,
-                input.max_tokens,
-                input.reasoning as i64,
-                input.supports_tools as i64,
-                input.supports_vision as i64,
-                input.extra_body,
-                input.enabled as i64,
-                input.visibility,
+        if let Some(input) = &provider_input {
+            update_provider_row(
+                &conn,
+                &existing.provider.id,
+                &existing.provider.api_key,
+                input,
                 now,
-                id,
-                user.id
-            ],
-        )?;
-        replace_shares(&conn, &id, &input.visibility, &input.shared_user_ids, now)?;
-        Ok(())
+            )?;
+        }
+        update_model_row(&conn, &id, &new_provider_id, &fields, now)
     })();
     match result {
         Ok(()) => {
@@ -158,11 +322,11 @@ pub async fn update_model(
             return Err(e);
         }
     }
-    let row = get_model_row(&conn, &id)?
+    let saved = get_model_with_provider(&conn, &id)?
         .ok_or_else(|| ApiError::not_found("AI_MODEL_NOT_FOUND", "模型不存在"))?;
     Ok(json_response(
         200,
-        &json!({ "model": model_json(&conn, &row, &user.id)? }),
+        &json!({ "model": model_json(&conn, &saved.model, &saved.provider, &user.id)? }),
         None,
     ))
 }
@@ -175,12 +339,11 @@ pub async fn delete_model(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     require_owned_model(&conn, &user.id, &id)?;
-    conn.execute(
-        "DELETE FROM ai_models WHERE id = ?1 AND owner_id = ?2",
-        params![id, user.id],
-    )?;
+    conn.execute("DELETE FROM ai_models WHERE id = ?1", [&id])?;
     Ok(json_response(200, &json!({ "ok": true }), None))
 }
+
+// ---------- 默认模型偏好 ----------
 
 pub async fn get_prefs(
     State(state): State<AppState>,
@@ -209,8 +372,8 @@ pub async fn update_prefs(
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
     if let Some(id) = &model_id {
-        let row = require_accessible_model(&conn, &user.id, id)?;
-        if !row.enabled {
+        let item = require_accessible_model(&conn, &user.id, id)?;
+        if !item.model.enabled || !item.provider.enabled {
             return Err(ApiError::validation("defaultModelId", "该模型已停用"));
         }
     }
@@ -228,8 +391,13 @@ pub async fn update_prefs(
     ))
 }
 
+// ---------- 连通性测试 ----------
+
 /// 连通性测试：基础对话 +（如声明支持工具）工具调用探针。
-/// 支持测试未保存的草稿配置；带 `id` 时空白密钥复用已保存的 Key。
+/// 支持测试未保存的草稿配置：
+/// - 带 `id`：以已保存模型为基线，请求里给出的字段覆盖基线、空白密钥复用所属供应商的 Key；
+/// - 带 `providerId`：使用已保存供应商的接口地址与 Key 测试草稿模型；
+/// - 什么都不带：完全按请求里的扁平配置测试（旧版兼容）。
 pub async fn test_model(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -237,27 +405,51 @@ pub async fn test_model(
 ) -> ApiResult<Response> {
     let user = auth.require()?;
     let req: TestModelReq = parse_json(&body)?;
-    let stored = {
+    let (stored_model, stored_provider) = {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
-        match &req.id {
+        let model = match req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(id) => Some(require_owned_model(&conn, &user.id, id)?),
             None => None,
-        }
+        };
+        let provider = match (
+            &model,
+            req.provider_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        ) {
+            (Some(item), _) => Some(item.provider.clone()),
+            (None, Some(pid)) => Some(require_owned_provider(&conn, &user.id, pid)?),
+            (None, None) => None,
+        };
+        (model.map(|item| item.model), provider)
     };
-    let raw_base = if req.base_url.trim().is_empty() {
-        stored
+
+    let raw_base = match req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(value) => value.to_string(),
+        None => stored_provider
             .as_ref()
-            .map(|m| m.base_url.clone())
-            .unwrap_or_default()
-    } else {
-        req.base_url.clone()
+            .map(|p| p.base_url.clone())
+            .unwrap_or_default(),
     };
     let base_url =
         normalize_base_url(&raw_base).map_err(|msg| ApiError::validation("baseUrl", msg))?;
-    let model_name = if req.model.trim().is_empty() {
-        stored.as_ref().map(|m| m.model.clone()).unwrap_or_default()
-    } else {
-        req.model.trim().to_string()
+    let model_name = match req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(value) => value.to_string(),
+        None => stored_model
+            .as_ref()
+            .map(|m| m.model.clone())
+            .unwrap_or_default(),
     };
     if model_name.is_empty() {
         return Err(ApiError::validation("model", "模型 ID 不能为空"));
@@ -268,26 +460,39 @@ pub async fn test_model(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| stored.as_ref().map(|m| m.api_key.clone()))
+        .or_else(|| stored_provider.as_ref().map(|p| p.api_key.clone()))
         .unwrap_or_default();
-    let reasoning = req
-        .reasoning
-        .unwrap_or_else(|| stored.as_ref().map(|m| m.reasoning).unwrap_or(false));
     let supports_tools = req
         .supports_tools
-        .unwrap_or_else(|| stored.as_ref().map(|m| m.supports_tools).unwrap_or(true));
-    let extra_body_raw = req.extra_body.unwrap_or_else(|| {
-        stored
-            .as_ref()
-            .map(|m| m.extra_body.clone())
-            .unwrap_or_default()
-    });
+        .or_else(|| stored_model.as_ref().map(|m| m.supports_tools))
+        .unwrap_or(true);
+    let extra_body_raw = req
+        .extra_body
+        .clone()
+        .or_else(|| stored_model.as_ref().map(|m| m.extra_body.clone()))
+        .unwrap_or_default();
     let extra_body =
         parse_extra_body(&extra_body_raw).map_err(|msg| ApiError::validation("extraBody", msg))?;
-    let max_tokens = req
-        .max_tokens
-        .unwrap_or_else(|| stored.as_ref().map(|m| m.max_tokens).unwrap_or(1024))
-        .clamp(64, 8192);
+    let max_output = req
+        .max_output_tokens
+        .or(req.max_tokens)
+        .or_else(|| stored_model.as_ref().map(|m| m.max_output_tokens))
+        .unwrap_or(1024)
+        .clamp(MAX_OUTPUT_MIN, MAX_OUTPUT_MAX);
+    let temperature = req.temperature.unwrap_or(0.0);
+    if !temperature.is_finite() || !(0.0..=2.0).contains(&temperature) {
+        return Err(ApiError::validation("temperature", "温度需在 0 到 2 之间"));
+    }
+    let reasoning_cfg = resolve_probe_reasoning(
+        req.reasoning_levels.as_ref(),
+        req.reasoning_mapping.as_ref(),
+        req.default_reasoning_level.as_deref(),
+        req.reasoning,
+        stored_model.as_ref(),
+    )?;
+    let (_level, reasoning_patch) = reasoning_cfg
+        .resolve(None)
+        .map_err(|msg| ApiError::validation("reasoningLevel", msg))?;
 
     let started = Instant::now();
     let mut checks: Vec<Value> = Vec::new();
@@ -302,9 +507,9 @@ pub async fn test_model(
                 base_url: base_url.clone(),
                 api_key,
                 model: model_name.clone(),
-                temperature: 0.0,
-                max_tokens: max_tokens.min(256),
-                reasoning,
+                temperature,
+                max_tokens: max_output.min(256),
+                reasoning_patch: reasoning_patch.clone(),
                 extra_body: extra_body.clone(),
             };
             let chat_started = Instant::now();
@@ -352,15 +557,11 @@ pub async fn test_model(
                         }
                     }
                 }]);
-                let probe_cfg = UpstreamModel {
-                    max_tokens: max_tokens.min(256),
-                    ..cfg.clone()
-                };
                 let messages = vec![json!({
                     "role": "user",
                     "content": "请调用 ping 工具，参数 text 为 ok。只调用工具，不要直接回答。"
                 })];
-                match chat_completion(&client, &probe_cfg, &messages, Some(&tools)).await {
+                match chat_completion(&client, &cfg, &messages, Some(&tools)).await {
                     Ok(completion) => {
                         let called = completion
                             .message
@@ -411,17 +612,16 @@ pub async fn test_model(
             .unwrap_or("连接测试未通过")
             .to_string()
     };
-    if let Some(id) = &req.id {
+    if let Some(id) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "UPDATE ai_models SET last_test_at = ?1, last_test_ok = ?2, last_test_message = ?3
-             WHERE id = ?4 AND owner_id = ?5",
+             WHERE id = ?4",
             params![
                 now_ms(),
                 ok as i64,
                 message.chars().take(500).collect::<String>(),
-                id,
-                user.id
+                id
             ],
         );
     }

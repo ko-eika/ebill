@@ -2,26 +2,32 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 // 组件由 NaiveUiResolver 按需自动引入，这里只导入 hooks 与类型
-import {
-  useMessage,
-  type FormInst,
-  type FormRules,
-  type SelectOption,
-} from 'naive-ui'
+import { useMessage, type FormInst, type FormRules } from 'naive-ui'
 import type {
+  AiInputType,
   AiModel,
-  AiModelVisibility,
   AiModelWritePayload,
+  AiReasoningMapping,
   AiTestResult,
 } from '@/api/ai'
 import { getApiErrorMessage } from '@/api/http'
 import { useAiModelsStore } from '@/stores/ai'
-import { useAuthStore } from '@/stores/auth'
-import { useLedgerStore } from '@/stores/ledgers'
+import { CpuIcon } from '@/components/icons'
+import FieldLabel from './FieldLabel.vue'
+import HintTip from './HintTip.vue'
+import SettingsModal from './SettingsModal.vue'
+import './ai-form.css'
+
+const INPUT_TYPES: AiInputType[] = ['text', 'image', 'audio', 'video']
+const MAX_LEVELS = 12
+const MAX_LEVEL_CHARS = 24
 
 const props = defineProps<{
   show: boolean
   model: AiModel | null
+  providerId: string
+  providerName?: string
+  providerDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -29,11 +35,9 @@ const emit = defineEmits<{
   saved: []
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const message = useMessage()
 const aiStore = useAiModelsStore()
-const ledgerStore = useLedgerStore()
-const auth = useAuthStore()
 
 const formRef = ref<FormInst | null>(null)
 const submitting = ref(false)
@@ -44,49 +48,107 @@ const testError = ref('')
 
 const form = reactive({
   name: '',
-  baseUrl: '',
-  apiKey: '',
-  clearApiKey: false,
   model: '',
-  temperature: 0.2 as number | null,
-  maxTokens: 1024 as number | null,
-  reasoning: false,
+  contextWindow: 32768 as number | null,
+  maxOutputTokens: 4096 as number | null,
+  inputTypes: ['text'] as AiInputType[],
   supportsTools: true,
-  supportsVision: true,
+  temperature: 0.2 as number | null,
   extraBody: '',
   enabled: true,
-  visibility: 'private' as AiModelVisibility,
-  sharedUserIds: [] as string[],
+  reasoningLevels: [] as string[],
+  reasoningMappingText: {} as Record<string, string>,
 })
 
 const isEdit = computed(() => props.model !== null)
 const title = computed(() =>
-  isEdit.value ? t('aiModels.formEditTitle') : t('aiModels.formCreateTitle'),
+  isEdit.value
+    ? t('aiModels.modelFormEditTitle')
+    : t('aiModels.modelFormCreateTitle'),
 )
-const hasStoredKey = computed(() => props.model?.hasApiKey === true)
+const submitLabel = computed(() =>
+  isEdit.value ? t('common.save') : t('common.create'),
+)
+const providerLabel = computed(
+  () => props.providerName ?? props.model?.providerName ?? '',
+)
+const formHint = computed(() =>
+  t(isEdit.value ? 'aiModels.modelFormEditHint' : 'aiModels.modelFormHint', {
+    provider: providerLabel.value,
+  }),
+)
 
-const apiKeyPlaceholder = computed(() => {
-  if (!isEdit.value) return t('aiModels.fieldApiKeyPhNew')
-  return hasStoredKey.value
-    ? t('aiModels.fieldApiKeyPhEdit')
-    : t('aiModels.fieldApiKeyPhEditNoKey')
+const inputTypeOptions = computed(() =>
+  INPUT_TYPES.map((type) => ({
+    value: type,
+    label: t(`aiModels.inputTypes.${type}`),
+  })),
+)
+
+const maxOutputTooLarge = computed(
+  () =>
+    form.contextWindow !== null &&
+    form.contextWindow > 0 &&
+    (form.maxOutputTokens ?? 0) > form.contextWindow,
+)
+
+function friendlyLevel(level: string): string {
+  const key = `aiModels.reasoning.${level}`
+  return te(key) ? t(key) : ''
+}
+
+function isOffLevel(level: string): boolean {
+  const lower = level.toLowerCase()
+  return lower === 'off' || lower === 'none'
+}
+
+function defaultMappingText(level: string): string {
+  const effort = isOffLevel(level) ? 'none' : level
+  return JSON.stringify({ reasoning_effort: effort }, null, 2)
+}
+
+function prettyJsonOrRaw(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2)
+  } catch {
+    return trimmed
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+const extraBodyError = computed(() => {
+  const raw = form.extraBody.trim()
+  if (!raw) return ''
+  try {
+    return isPlainObject(JSON.parse(raw)) ? '' : t('aiModels.errExtraBody')
+  } catch {
+    return t('aiModels.errExtraBody')
+  }
 })
 
-const visibilityOptions = computed<
-  Array<{ value: AiModelVisibility; label: string }>
->(() => [
-  { value: 'private', label: t('aiModels.visibilityPrivate') },
-  { value: 'shared', label: t('aiModels.visibilityShared') },
-  { value: 'public', label: t('aiModels.visibilityPublic') },
-])
+const mappingErrors = computed<Record<string, string>>(() => {
+  const errors: Record<string, string> = {}
+  for (const level of form.reasoningLevels) {
+    const raw = (form.reasoningMappingText[level] ?? '').trim()
+    if (!raw) continue
+    try {
+      if (!isPlainObject(JSON.parse(raw))) {
+        errors[level] = t('aiModels.errReasoningMapping')
+      }
+    } catch {
+      errors[level] = t('aiModels.errReasoningMapping')
+    }
+  }
+  return errors
+})
 
-const sharedUserOptions = computed<SelectOption[]>(() =>
-  ledgerStore.directory
-    .filter((user) => user.id !== auth.user?.id)
-    .map((user) => ({
-      label: `${user.displayName} (@${user.username})`,
-      value: user.id,
-    })),
+const hasMappingErrors = computed(
+  () => Object.keys(mappingErrors.value).length > 0,
 )
 
 const rules = computed<FormRules>(() => ({
@@ -94,7 +156,7 @@ const rules = computed<FormRules>(() => ({
     {
       required: true,
       validator: () =>
-        form.name.trim().length > 0 || new Error(t('aiModels.reqName')),
+        form.name.trim().length > 0 || new Error(t('aiModels.reqModelName')),
       trigger: ['input', 'blur'],
     },
   ],
@@ -106,18 +168,38 @@ const rules = computed<FormRules>(() => ({
       trigger: ['input', 'blur'],
     },
   ],
-  baseUrl: [
+  contextWindow: [
     {
       required: true,
       validator: () => {
-        const value = form.baseUrl.trim()
-        if (!value) return new Error(t('aiModels.reqBaseUrl'))
-        if (!/^https?:\/\/\S+/i.test(value)) {
-          return new Error(t('aiModels.errBaseUrl'))
+        const value = form.contextWindow ?? 0
+        if (value < 1024 || value > 4_000_000) {
+          return new Error(t('aiModels.errContextWindow'))
         }
         return true
       },
-      trigger: ['input', 'blur'],
+      trigger: ['change', 'blur'],
+    },
+  ],
+  maxOutputTokens: [
+    {
+      required: true,
+      validator: () => {
+        const value = form.maxOutputTokens ?? 0
+        if (value < 64 || value > 131_072) {
+          return new Error(t('aiModels.errMaxOutputRange'))
+        }
+        return true
+      },
+      trigger: ['change', 'blur'],
+    },
+  ],
+  inputTypes: [
+    {
+      required: true,
+      validator: () =>
+        form.inputTypes.includes('text') || new Error(t('aiModels.errInputTypes')),
+      trigger: ['change'],
     },
   ],
 }))
@@ -125,6 +207,46 @@ const rules = computed<FormRules>(() => ({
 function resetTestState() {
   testResult.value = null
   testError.value = ''
+}
+
+function applyReasoningLevels(next: string[]) {
+  const mappingText = { ...form.reasoningMappingText }
+  for (const level of next) {
+    if (!(level in mappingText)) {
+      mappingText[level] = defaultMappingText(level)
+    }
+  }
+  for (const key of Object.keys(mappingText)) {
+    if (!next.includes(key)) delete mappingText[key]
+  }
+  form.reasoningLevels = next
+  form.reasoningMappingText = mappingText
+}
+
+/** 推理等级为动态标签：过滤空白 / 超长 / 含空白与控制字符的标签并去重 */
+function handleLevelsUpdate(values: Array<string | { label?: string }>) {
+  const next: string[] = []
+  let invalid = false
+  for (const item of values) {
+    const raw = typeof item === 'string' ? item : (item.label ?? '')
+    const level = raw.trim()
+    if (!level) continue
+    if (
+      level.length > MAX_LEVEL_CHARS ||
+      /[\s\u0000-\u001f]/.test(level) ||
+      Array.from(level).length > MAX_LEVEL_CHARS
+    ) {
+      invalid = true
+      continue
+    }
+    if (!next.includes(level)) next.push(level)
+  }
+  if (next.length > MAX_LEVELS) {
+    invalid = true
+    next.length = MAX_LEVELS
+  }
+  if (invalid) message.warning(t('aiModels.errReasoningLevel'))
+  applyReasoningLevels(next)
 }
 
 watch(
@@ -136,96 +258,145 @@ watch(
     if (props.model) {
       const model = props.model
       form.name = model.name
-      form.baseUrl = model.baseUrl ?? ''
-      form.apiKey = ''
-      form.clearApiKey = false
       form.model = model.model
-      form.temperature = model.temperature
-      form.maxTokens = model.maxTokens
-      form.reasoning = model.reasoning
+      form.contextWindow = model.contextWindow
+      form.maxOutputTokens = model.maxOutputTokens
+      form.inputTypes = model.inputTypes.includes('text')
+        ? [...model.inputTypes]
+        : (['text', ...model.inputTypes] as AiInputType[])
       form.supportsTools = model.supportsTools
-      form.supportsVision = model.supportsVision
-      form.extraBody = model.extraBody ?? ''
-      form.enabled = model.enabled
-      form.visibility = model.visibility
-      form.sharedUserIds = [...model.sharedUserIds]
+      form.temperature = model.temperature
+      form.extraBody = prettyJsonOrRaw(model.extraBody ?? '')
+      form.enabled = model.modelEnabled
+      form.reasoningLevels = [...model.reasoningLevels]
+      const mappingText: Record<string, string> = {}
+      for (const level of model.reasoningLevels) {
+        const patch = model.reasoningMapping?.[level]
+        mappingText[level] = patch
+          ? JSON.stringify(patch, null, 2)
+          : defaultMappingText(level)
+      }
+      form.reasoningMappingText = mappingText
     } else {
       form.name = ''
-      form.baseUrl = ''
-      form.apiKey = ''
-      form.clearApiKey = false
       form.model = ''
-      form.temperature = 0.2
-      form.maxTokens = 1024
-      form.reasoning = false
+      form.contextWindow = 32768
+      form.maxOutputTokens = 4096
+      form.inputTypes = ['text']
       form.supportsTools = true
-      form.supportsVision = true
+      form.temperature = 0.2
       form.extraBody = ''
       form.enabled = true
-      form.visibility = 'private'
-      form.sharedUserIds = []
+      form.reasoningLevels = []
+      form.reasoningMappingText = {}
     }
-    if (form.visibility === 'shared') {
-      void ledgerStore.ensureDirectory().catch(() => undefined)
-    }
+    // 清理上一次打开时可能残留的校验状态
+    void formRef.value?.restoreValidation()
   },
+  { immediate: true },
 )
 
-watch(
-  () => form.visibility,
-  (visibility) => {
-    if (visibility === 'shared') {
-      void ledgerStore.ensureDirectory().catch(() => undefined)
+function resetMapping(level: string) {
+  form.reasoningMappingText[level] = defaultMappingText(level)
+}
+
+function formatMapping(level: string) {
+  const raw = (form.reasoningMappingText[level] ?? '').trim()
+  if (!raw) return
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isPlainObject(parsed)) {
+      message.warning(t('aiModels.errReasoningMapping'))
+      return
     }
-  },
-)
+    form.reasoningMappingText[level] = JSON.stringify(parsed, null, 2)
+  } catch {
+    message.warning(t('aiModels.errReasoningMapping'))
+  }
+}
 
-watch(
-  () => form.clearApiKey,
-  (clear) => {
-    if (clear) form.apiKey = ''
-  },
-)
+function formatExtraBody() {
+  const raw = form.extraBody.trim()
+  if (!raw) return
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isPlainObject(parsed)) {
+      message.warning(t('aiModels.errExtraBody'))
+      return
+    }
+    form.extraBody = JSON.stringify(parsed, null, 2)
+  } catch {
+    message.warning(t('aiModels.errExtraBody'))
+  }
+}
 
-function buildPayload(): AiModelWritePayload {
-  const payload: AiModelWritePayload = {
+function collectMapping(): AiReasoningMapping | null {
+  if (form.reasoningLevels.length === 0) return {}
+  const mapping: AiReasoningMapping = {}
+  try {
+    for (const level of form.reasoningLevels) {
+      const raw = (form.reasoningMappingText[level] ?? '').trim()
+      const parsed = raw ? JSON.parse(raw) : {}
+      if (!isPlainObject(parsed)) return null
+      mapping[level] = parsed
+    }
+  } catch {
+    return null
+  }
+  return mapping
+}
+
+function buildPayload(mapping: AiReasoningMapping): AiModelWritePayload {
+  return {
     name: form.name.trim(),
-    baseUrl: form.baseUrl.trim(),
     model: form.model.trim(),
-    temperature: form.temperature ?? 0.2,
-    maxTokens: form.maxTokens ?? 1024,
-    reasoning: form.reasoning,
+    contextWindow: form.contextWindow ?? 32768,
+    maxOutputTokens: form.maxOutputTokens ?? 4096,
+    inputTypes: [...form.inputTypes],
     supportsTools: form.supportsTools,
-    supportsVision: form.supportsVision,
+    temperature: form.temperature ?? 0.2,
     extraBody: form.extraBody.trim(),
     enabled: form.enabled,
-    visibility: form.visibility,
-    sharedUserIds: form.visibility === 'shared' ? [...form.sharedUserIds] : [],
+    reasoningLevels: [...form.reasoningLevels],
+    reasoningMapping: mapping,
   }
-  const key = form.apiKey.trim()
-  if (key) payload.apiKey = key
-  if (form.clearApiKey) payload.clearApiKey = true
-  return payload
+}
+
+/** 校验与表单控件无关的配置项，返回错误文案（合法时为空串） */
+function localConfigError(): string {
+  if (maxOutputTooLarge.value) return t('aiModels.errMaxOutputTooLarge')
+  if (extraBodyError.value) return extraBodyError.value
+  if (hasMappingErrors.value) return t('aiModels.errReasoningMapping')
+  if (collectMapping() === null) return t('aiModels.errReasoningMapping')
+  return ''
 }
 
 async function handleTest() {
-  testError.value = ''
-  testResult.value = null
-  if (!form.baseUrl.trim() || !form.model.trim()) {
-    message.warning(t('aiModels.testNeedUrl'))
+  if (testing.value) return
+  errorMessage.value = ''
+  resetTestState()
+  if (!form.model.trim()) {
+    errorMessage.value = t('aiModels.testNeedModel')
     return
   }
+  const configError = localConfigError()
+  if (configError) {
+    errorMessage.value = configError
+    return
+  }
+  const mapping = collectMapping() ?? {}
   testing.value = true
   try {
     const result = await aiStore.testModel({
       id: props.model?.id,
-      baseUrl: form.baseUrl.trim(),
-      apiKey: form.apiKey.trim() || undefined,
+      providerId: props.providerId,
       model: form.model.trim(),
-      reasoning: form.reasoning,
       supportsTools: form.supportsTools,
+      maxOutputTokens: form.maxOutputTokens ?? 4096,
+      temperature: form.temperature ?? 0.2,
       extraBody: form.extraBody.trim(),
-      maxTokens: form.maxTokens ?? 1024,
+      reasoningLevels: [...form.reasoningLevels],
+      reasoningMapping: mapping,
     })
     testResult.value = result
     if (result.ok) {
@@ -233,7 +404,9 @@ async function handleTest() {
     } else {
       message.warning(result.message || t('aiModels.testFail'))
     }
-    if (props.model) await aiStore.refreshModel(props.model.id)
+    if (props.model) {
+      void aiStore.refreshModel(props.model.id).catch(() => undefined)
+    }
   } catch (error) {
     testError.value = getApiErrorMessage(error, t('aiModels.testFailed'))
   } finally {
@@ -242,69 +415,108 @@ async function handleTest() {
 }
 
 async function handleSubmit() {
+  if (submitting.value) return
   errorMessage.value = ''
   try {
     await formRef.value?.validate()
   } catch {
+    errorMessage.value = t('aiModels.errFormCheck')
     return
   }
+  const configError = localConfigError()
+  if (configError) {
+    errorMessage.value = configError
+    return
+  }
+  const mapping = collectMapping() ?? {}
+  const payload = buildPayload(mapping)
   submitting.value = true
   try {
-    const payload = buildPayload()
     if (props.model) {
       await aiStore.updateModel(props.model.id, payload)
-      message.success(t('aiModels.msgUpdated'))
+      message.success(t('aiModels.msgModelUpdated'))
     } else {
-      await aiStore.createModel(payload)
-      message.success(t('aiModels.msgCreated'))
+      await aiStore.createModel(props.providerId, payload)
+      message.success(t('aiModels.msgModelCreated'))
     }
     emit('saved')
     emit('update:show', false)
   } catch (error) {
-    errorMessage.value = getApiErrorMessage(error, t('aiModels.errSave'))
+    errorMessage.value = getApiErrorMessage(error, t('aiModels.errSaveModel'))
   } finally {
     submitting.value = false
   }
 }
-
-function close() {
-  if (!submitting.value) emit('update:show', false)
-}
 </script>
 
 <template>
-  <n-modal
+  <SettingsModal
     :show="show"
-    preset="card"
     :title="title"
-    :style="{ width: 'min(720px, calc(100vw - 32px))' }"
-    :content-style="{ maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' }"
-    :mask-closable="!submitting"
-    :closable="!submitting"
+    :hint="formHint"
+    width="720px"
+    :error="errorMessage"
+    :submitting="submitting"
+    :submit-label="submitLabel"
     @update:show="emit('update:show', $event)"
+    @submit="handleSubmit"
   >
-    <n-alert v-if="errorMessage" type="error" :bordered="false" class="block">
-      {{ errorMessage }}
-    </n-alert>
+    <template #subtitle>
+      <n-el class="provider-chip">
+        <CpuIcon :size="13" />
+        <n-el tag="span">{{ providerLabel }}</n-el>
+      </n-el>
+    </template>
+    <template #header-extra>
+      <n-el class="ai-enable-toggle">
+        <n-el tag="span">{{ t('aiModels.fieldModelEnabled') }}</n-el>
+        <HintTip :text="t('aiModels.fieldModelEnabledHint')" />
+        <n-switch v-model:value="form.enabled" size="small" />
+      </n-el>
+    </template>
 
-    <n-el class="form-hint">{{ t('aiModels.formHint') }}</n-el>
+    <n-alert
+      v-if="providerDisabled"
+      type="warning"
+      :bordered="false"
+      class="ai-form-alert"
+    >
+      {{ t('aiModels.modelFormProviderDisabled') }}
+    </n-alert>
 
     <n-form
       ref="formRef"
       :model="form"
       :rules="rules"
-      label-placement="top"
-      class="model-form"
+      label-placement="left"
+      label-align="left"
+      :label-width="124"
+      :show-require-mark="false"
+      class="ai-form"
     >
-      <n-el class="form-grid cols-2">
-        <n-form-item :label="t('aiModels.fieldName')" path="name">
+      <n-el class="ai-section">
+        <n-el class="ai-section-head">
+          <n-el class="ai-section-bar" />
+          <n-el tag="span" class="ai-section-title">
+            {{ t('aiModels.sectionBasic') }}
+          </n-el>
+        </n-el>
+
+        <n-form-item path="name">
+          <template #label>
+            <FieldLabel :label="t('aiModels.fieldModelName')" :required="true" />
+          </template>
           <n-input
             v-model:value="form.name"
-            :placeholder="t('aiModels.fieldNamePh')"
+            :placeholder="t('aiModels.fieldModelNamePh')"
             :maxlength="40"
           />
         </n-form-item>
-        <n-form-item :label="t('aiModels.fieldModel')" path="model">
+
+        <n-form-item path="model">
+          <template #label>
+            <FieldLabel :label="t('aiModels.fieldModel')" :required="true" />
+          </template>
           <n-input
             v-model:value="form.model"
             :placeholder="t('aiModels.fieldModelPh')"
@@ -313,294 +525,459 @@ function close() {
         </n-form-item>
       </n-el>
 
-      <n-form-item :label="t('aiModels.fieldBaseUrl')" path="baseUrl">
-        <n-input
-          v-model:value="form.baseUrl"
-          :placeholder="t('aiModels.fieldBaseUrlPh')"
-          :maxlength="300"
-        />
-        <template #feedback>
-          <n-el class="field-hint">{{ t('aiModels.fieldBaseUrlHint') }}</n-el>
-        </template>
-      </n-form-item>
-
-      <n-form-item :label="t('aiModels.fieldApiKey')">
-        <n-el class="stack">
-          <n-input
-            v-model:value="form.apiKey"
-            type="password"
-            show-password-on="click"
-            :disabled="form.clearApiKey"
-            :placeholder="apiKeyPlaceholder"
-            :maxlength="500"
-            autocomplete="new-password"
-          />
-          <n-checkbox v-if="hasStoredKey" v-model:checked="form.clearApiKey">
-            {{ t('aiModels.clearApiKey') }}
-          </n-checkbox>
+      <n-el class="ai-section">
+        <n-el class="ai-section-head">
+          <n-el class="ai-section-bar" />
+          <n-el tag="span" class="ai-section-title">
+            {{ t('aiModels.sectionLimits') }}
+          </n-el>
         </n-el>
-      </n-form-item>
 
-      <n-form-item :label="t('aiModels.fieldVisibility')">
-        <n-el class="stack">
-          <n-radio-group v-model:value="form.visibility" size="small">
-            <n-radio-button
-              v-for="option in visibilityOptions"
-              :key="option.value"
-              :value="option.value"
+        <n-form-item path="contextWindow">
+          <template #label>
+            <FieldLabel
+              :label="t('aiModels.fieldContextWindow')"
+              :hint="t('aiModels.fieldContextWindowHint')"
+              :required="true"
+            />
+          </template>
+          <n-el class="ai-field">
+            <n-input-number
+              v-model:value="form.contextWindow"
+              :min="1024"
+              :max="4000000"
+              :step="1024"
+              :precision="0"
+              :show-button="false"
             >
-              {{ option.label }}
-            </n-radio-button>
-          </n-radio-group>
-          <n-el class="field-hint">{{ t('aiModels.fieldVisibilityHint') }}</n-el>
-        </n-el>
-      </n-form-item>
+              <template #suffix>tokens</template>
+            </n-input-number>
+          </n-el>
+        </n-form-item>
 
-      <n-form-item
-        v-if="form.visibility === 'shared'"
-        :label="t('aiModels.fieldSharedUsers')"
-      >
-        <n-select
-          v-model:value="form.sharedUserIds"
-          multiple
-          filterable
-          :options="sharedUserOptions"
-          :placeholder="t('aiModels.fieldSharedUsersPh')"
-          :max-tag-count="4"
-        />
-        <template #feedback>
-          <n-el v-if="sharedUserOptions.length === 0" class="field-hint">
-            {{ t('aiModels.fieldSharedUsersEmpty') }}
+        <n-form-item path="maxOutputTokens">
+          <template #label>
+            <FieldLabel
+              :label="t('aiModels.fieldMaxOutput')"
+              :hint="t('aiModels.fieldMaxOutputHint')"
+              :required="true"
+            />
+          </template>
+          <n-el class="ai-field">
+            <n-input-number
+              v-model:value="form.maxOutputTokens"
+              :min="64"
+              :max="131072"
+              :step="256"
+              :precision="0"
+              :show-button="false"
+              :status="maxOutputTooLarge ? 'error' : undefined"
+            >
+              <template #suffix>tokens</template>
+            </n-input-number>
+            <n-el v-if="maxOutputTooLarge" class="ai-field-error">
+              {{ t('aiModels.errMaxOutputTooLarge') }}
+            </n-el>
           </n-el>
-        </template>
-      </n-form-item>
+        </n-form-item>
 
-      <n-el class="section-title">{{ t('aiModels.fieldCapabilities') }}</n-el>
-      <n-el class="switch-list">
-        <n-el class="switch-row">
-          <n-el class="switch-copy">
-            <n-el tag="strong">{{ t('aiModels.fieldSupportsTools') }}</n-el>
-            <n-el tag="span">{{ t('aiModels.fieldSupportsToolsHint') }}</n-el>
-          </n-el>
-          <n-switch v-model:value="form.supportsTools" />
-        </n-el>
-        <n-el class="switch-row">
-          <n-el class="switch-copy">
-            <n-el tag="strong">{{ t('aiModels.fieldSupportsVision') }}</n-el>
-            <n-el tag="span">{{ t('aiModels.fieldSupportsVisionHint') }}</n-el>
-          </n-el>
-          <n-switch v-model:value="form.supportsVision" />
-        </n-el>
-        <n-el class="switch-row">
-          <n-el class="switch-copy">
-            <n-el tag="strong">{{ t('aiModels.fieldReasoning') }}</n-el>
-            <n-el tag="span">{{ t('aiModels.fieldReasoningHint') }}</n-el>
-          </n-el>
-          <n-switch v-model:value="form.reasoning" />
-        </n-el>
-        <n-el class="switch-row">
-          <n-el class="switch-copy">
-            <n-el tag="strong">{{ t('aiModels.fieldEnabled') }}</n-el>
-            <n-el tag="span">{{ t('aiModels.fieldEnabledHint') }}</n-el>
-          </n-el>
-          <n-switch v-model:value="form.enabled" />
-        </n-el>
-      </n-el>
+        <n-form-item path="inputTypes">
+          <template #label>
+            <FieldLabel
+              :label="t('aiModels.fieldInputTypes')"
+              :hint="t('aiModels.fieldInputTypesHint')"
+              :required="true"
+            />
+          </template>
+          <n-checkbox-group v-model:value="form.inputTypes">
+            <n-el class="ai-choice-grid">
+              <n-checkbox
+                v-for="option in inputTypeOptions"
+                :key="option.value"
+                :value="option.value"
+                :disabled="option.value === 'text'"
+              >
+                {{ option.label }}
+              </n-checkbox>
+            </n-el>
+          </n-checkbox-group>
+        </n-form-item>
 
-      <n-el class="section-title">{{ t('aiModels.fieldAdvanced') }}</n-el>
-      <n-el class="form-grid cols-2">
-        <n-form-item :label="t('aiModels.fieldTemperature')">
-          <n-el class="stack">
+        <n-form-item>
+          <template #label>
+            <FieldLabel
+              :label="t('aiModels.fieldSupportsTools')"
+              :hint="t('aiModels.fieldSupportsToolsHint')"
+            />
+          </template>
+          <n-el class="ai-switch-row">
+            <n-switch v-model:value="form.supportsTools" />
+          </n-el>
+        </n-form-item>
+
+        <n-form-item>
+          <template #label>
+            <FieldLabel
+              :label="t('aiModels.fieldTemperature')"
+              :hint="t('aiModels.fieldTemperatureHint')"
+            />
+          </template>
+          <n-el class="ai-field">
             <n-input-number
               v-model:value="form.temperature"
-              class="full-width"
               :min="0"
               :max="2"
               :step="0.1"
               :precision="2"
+              :show-button="false"
             />
-            <n-el class="field-hint">{{ t('aiModels.fieldTemperatureHint') }}</n-el>
           </n-el>
-        </n-form-item>
-        <n-form-item :label="t('aiModels.fieldMaxTokens')">
-          <n-input-number
-            v-model:value="form.maxTokens"
-            class="full-width"
-            :min="64"
-            :max="8192"
-            :step="128"
-            :precision="0"
-          />
         </n-form-item>
       </n-el>
 
-      <n-form-item :label="t('aiModels.fieldExtraBody')">
-        <n-input
-          v-model:value="form.extraBody"
-          type="textarea"
-          :autosize="{ minRows: 2, maxRows: 4 }"
-          :placeholder="t('aiModels.fieldExtraBodyPh')"
-          :maxlength="4000"
-        />
-        <template #feedback>
-          <n-el class="field-hint">{{ t('aiModels.fieldExtraBodyHint') }}</n-el>
-        </template>
-      </n-form-item>
-    </n-form>
+      <n-el class="ai-section">
+        <n-el class="ai-section-head">
+          <n-el class="ai-section-bar" />
+          <n-el tag="span" class="ai-section-title">
+            {{ t('aiModels.fieldReasoningSection') }}
+          </n-el>
+          <HintTip :text="t('aiModels.fieldReasoningHint')" />
+        </n-el>
 
-    <n-el v-if="testError" class="test-block">
-      <n-alert type="error" :bordered="false">{{ testError }}</n-alert>
-    </n-el>
+        <n-form-item>
+          <template #label>
+            <FieldLabel :label="t('aiModels.fieldReasoningLevels')" />
+          </template>
+          <n-el class="ai-tags-field">
+            <n-dynamic-tags
+              :value="form.reasoningLevels"
+              :max="MAX_LEVELS"
+              :input-props="{
+                placeholder: t('aiModels.fieldReasoningLevelsPh'),
+                maxlength: 24,
+              }"
+              :theme-overrides="{ inputWidth: '160px' }"
+              class="level-tags"
+              @update:value="handleLevelsUpdate"
+            />
+          </n-el>
+        </n-form-item>
 
-    <n-el v-if="testResult" class="test-block">
-      <n-alert
-        :type="testResult.ok ? 'success' : 'error'"
-        :bordered="false"
-        :title="
-          testResult.ok
-            ? t('aiModels.testOk', { ms: testResult.latencyMs })
-            : t('aiModels.testFail')
-        "
-      >
-        <n-el class="test-summary">{{ testResult.message }}</n-el>
-        <n-el v-if="testResult.checks.length" class="test-checks">
-          <n-el
-            v-for="check in testResult.checks"
-            :key="check.key"
-            class="test-check"
-          >
-            <n-tag
-              size="small"
-              round
-              :type="check.ok ? 'success' : 'error'"
-              :bordered="false"
+        <n-form-item>
+          <template #label>
+            <FieldLabel
+              :label="t('aiModels.fieldReasoningMapping')"
+              :hint="t('aiModels.fieldReasoningMappingHint')"
+            />
+          </template>
+          <n-el v-if="form.reasoningLevels.length > 0" class="mapping-list">
+            <n-el
+              v-for="level in form.reasoningLevels"
+              :key="level"
+              class="mapping-card"
             >
-              {{ check.ok ? t('aiModels.testCheckOk') : t('aiModels.testCheckFail') }}
-            </n-tag>
-            <n-el tag="span" class="test-check-name">
-              {{
-                check.key === 'tools'
-                  ? t('aiModels.testCheckTools')
-                  : t('aiModels.testCheckChat')
-              }}
+              <n-el class="mapping-head">
+                <n-el class="mapping-badges">
+                  <n-tag size="small" :bordered="false" type="info">
+                    {{ level }}
+                  </n-tag>
+                  <n-el
+                    v-if="friendlyLevel(level)"
+                    tag="span"
+                    class="mapping-name"
+                  >
+                    {{ friendlyLevel(level) }}
+                  </n-el>
+                </n-el>
+                <n-el class="mapping-actions">
+                  <n-button
+                    text
+                    size="tiny"
+                    :disabled="!form.reasoningMappingText[level]?.trim()"
+                    @click="formatMapping(level)"
+                  >
+                    {{ t('aiModels.mappingFormat') }}
+                  </n-button>
+                  <n-button
+                    text
+                    size="tiny"
+                    :disabled="
+                      form.reasoningMappingText[level] === defaultMappingText(level)
+                    "
+                    @click="resetMapping(level)"
+                  >
+                    {{ t('aiModels.mappingReset') }}
+                  </n-button>
+                </n-el>
+              </n-el>
+              <n-input
+                v-model:value="form.reasoningMappingText[level]"
+                type="textarea"
+                class="ai-json"
+                :status="mappingErrors[level] ? 'error' : undefined"
+                :autosize="{ minRows: 2, maxRows: 6 }"
+                :placeholder="defaultMappingText(level)"
+                :maxlength="2000"
+                :input-props="{ spellcheck: 'false', autocomplete: 'off' }"
+              />
+              <n-el v-if="mappingErrors[level]" class="ai-field-error">
+                {{ mappingErrors[level] }}
+              </n-el>
             </n-el>
-            <n-el tag="span" class="test-check-msg">{{ check.message }}</n-el>
-            <n-el tag="span" class="test-check-ms">{{ check.ms }} ms</n-el>
+          </n-el>
+          <n-el v-else class="mapping-empty">
+            {{ t('aiModels.mappingEmptyHint') }}
+          </n-el>
+        </n-form-item>
+      </n-el>
+
+      <n-el class="ai-section">
+        <n-el class="ai-section-head">
+          <n-el class="ai-section-bar" />
+          <n-el tag="span" class="ai-section-title">
+            {{ t('aiModels.fieldAdvanced') }}
           </n-el>
         </n-el>
-      </n-alert>
-    </n-el>
 
-    <template #footer>
-      <n-el class="modal-footer">
-        <n-button :loading="testing" :disabled="submitting" @click="handleTest">
-          {{ testing ? t('aiModels.testing') : t('aiModels.test') }}
-        </n-button>
-        <n-space :size="12">
-          <n-button :disabled="submitting" @click="close">
-            {{ t('common.cancel') }}
-          </n-button>
-          <n-button type="primary" :loading="submitting" @click="handleSubmit">
-            {{ isEdit ? t('common.save') : t('common.create') }}
-          </n-button>
-        </n-space>
+        <n-form-item>
+          <template #label>
+            <FieldLabel
+              :label="t('aiModels.fieldExtraBody')"
+              :hint="t('aiModels.fieldExtraBodyHint')"
+            />
+          </template>
+          <n-el class="ai-field">
+            <n-input
+              v-model:value="form.extraBody"
+              type="textarea"
+              class="ai-json"
+              :status="extraBodyError ? 'error' : undefined"
+              :autosize="{ minRows: 2, maxRows: 6 }"
+              :placeholder="t('aiModels.fieldExtraBodyPh')"
+              :maxlength="4000"
+              :input-props="{ spellcheck: 'false', autocomplete: 'off' }"
+            />
+            <n-el class="ai-json-foot">
+              <n-el v-if="extraBodyError" class="ai-field-error">
+                {{ extraBodyError }}
+              </n-el>
+              <n-el v-else />
+              <n-button
+                text
+                size="tiny"
+                :disabled="!form.extraBody.trim()"
+                @click="formatExtraBody"
+              >
+                {{ t('aiModels.mappingFormat') }}
+              </n-button>
+            </n-el>
+          </n-el>
+        </n-form-item>
       </n-el>
-    </template>
-  </n-modal>
+
+      <n-el class="ai-section">
+        <n-el class="ai-section-head">
+          <n-el class="ai-section-bar" />
+          <n-el tag="span" class="ai-section-title">
+            {{ t('aiModels.testTitle') }}
+          </n-el>
+        </n-el>
+
+        <n-el class="test-panel">
+          <n-el class="test-head">
+            <n-el tag="span" class="test-hint">
+              {{ t('aiModels.testSectionHint') }}
+            </n-el>
+            <n-button
+              :loading="testing"
+              :disabled="submitting"
+              @click="handleTest"
+            >
+              {{ testing ? t('aiModels.testing') : t('aiModels.test') }}
+            </n-button>
+          </n-el>
+
+          <n-alert v-if="testError" type="error" :bordered="false">
+            {{ testError }}
+          </n-alert>
+
+          <n-el
+            v-if="testResult"
+            class="test-result"
+            :class="testResult.ok ? 'is-ok' : 'is-fail'"
+          >
+            <n-el class="test-summary-row">
+              <n-tag
+                size="small"
+                round
+                :bordered="false"
+                :type="testResult.ok ? 'success' : 'error'"
+              >
+                {{
+                  testResult.ok
+                    ? t('aiModels.testOk', { ms: testResult.latencyMs })
+                    : t('aiModels.testFail')
+                }}
+              </n-tag>
+              <n-el tag="span" class="test-summary">
+                {{ testResult.message }}
+              </n-el>
+            </n-el>
+            <n-el v-if="testResult.checks.length" class="test-checks">
+              <n-el
+                v-for="check in testResult.checks"
+                :key="check.key"
+                class="test-check"
+              >
+                <n-tag
+                  size="small"
+                  round
+                  :type="check.ok ? 'success' : 'error'"
+                  :bordered="false"
+                >
+                  {{
+                    check.ok
+                      ? t('aiModels.testCheckOk')
+                      : t('aiModels.testCheckFail')
+                  }}
+                </n-tag>
+                <n-el tag="span" class="test-check-name">
+                  {{
+                    check.key === 'tools'
+                      ? t('aiModels.testCheckTools')
+                      : t('aiModels.testCheckChat')
+                  }}
+                </n-el>
+                <n-el tag="span" class="test-check-msg">{{ check.message }}</n-el>
+                <n-el tag="span" class="test-check-ms">{{ check.ms }} ms</n-el>
+              </n-el>
+            </n-el>
+          </n-el>
+        </n-el>
+      </n-el>
+    </n-form>
+  </SettingsModal>
 </template>
 
 <style scoped>
-.block {
-  margin-bottom: 14px;
-}
-
-.form-hint {
-  margin-bottom: 14px;
+.provider-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 1px solid var(--eb-border);
+  border-radius: 6px;
+  background: var(--eb-surface-soft);
   color: var(--eb-text-secondary);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
-.form-grid {
+.level-tags {
+  width: 100%;
+}
+
+.mapping-list {
   display: grid;
-  gap: 0 14px;
+  gap: 8px;
+  width: 100%;
 }
 
-.form-grid.cols-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-@media (max-width: 560px) {
-  .form-grid.cols-2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.stack {
+.mapping-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: 100%;
-}
-
-.full-width {
-  width: 100%;
-}
-
-.field-hint {
-  color: var(--eb-text-tertiary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.section-title {
-  margin: 6px 0 10px;
-  color: var(--eb-text-strong);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.switch-list {
-  display: grid;
-  gap: 10px;
-  margin-bottom: 18px;
-}
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
+  min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--eb-border);
   border-radius: 10px;
   background: var(--eb-surface-soft);
 }
 
-.switch-copy {
+.mapping-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.mapping-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
-.switch-copy strong {
-  color: var(--eb-text);
-  font-size: 13px;
-  font-weight: 600;
+.mapping-name {
+  color: var(--eb-text-secondary);
+  font-size: 12px;
 }
 
-.switch-copy span {
+.mapping-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-shrink: 0;
+}
+
+.mapping-empty {
+  width: 100%;
+  min-height: 34px;
   color: var(--eb-text-tertiary);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.6;
+  display: flex;
+  align-items: center;
 }
 
-.test-block {
-  margin-top: 12px;
+.test-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--eb-border);
+  border-radius: 12px;
+  background: var(--eb-surface-soft);
+}
+
+.test-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.test-hint {
+  flex: 1;
+  min-width: 180px;
+  color: var(--eb-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.test-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--eb-border-soft);
+}
+
+.test-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .test-summary {
+  flex: 1;
+  min-width: 160px;
+  color: var(--eb-text);
   font-size: 12px;
   line-height: 1.6;
   word-break: break-word;
@@ -609,7 +986,6 @@ function close() {
 .test-checks {
   display: grid;
   gap: 6px;
-  margin-top: 8px;
 }
 
 .test-check {
@@ -617,29 +993,24 @@ function close() {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  color: var(--eb-text-secondary);
   font-size: 12px;
 }
 
 .test-check-name {
+  color: var(--eb-text);
   font-weight: 600;
 }
 
 .test-check-msg {
   flex: 1;
-  min-width: 0;
+  min-width: 120px;
   word-break: break-word;
 }
 
 .test-check-ms {
+  flex-shrink: 0;
   color: var(--eb-text-tertiary);
   font-variant-numeric: tabular-nums;
-}
-
-.modal-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
 }
 </style>

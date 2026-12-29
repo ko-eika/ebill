@@ -11,7 +11,12 @@ import {
   SendIcon,
   SparklesIcon,
 } from '@/components/icons'
-import { chatAi, type AiChatMessage, type AiChatRequest } from '@/api/ai'
+import {
+  chatAi,
+  type AiChatMessage,
+  type AiChatRequest,
+  type AiReasoningLevel,
+} from '@/api/ai'
 import { getApiErrorMessage } from '@/api/http'
 import { permissionsFor, type Ledger } from '@/mock/ledgers'
 import {
@@ -32,7 +37,7 @@ interface ScrollbarHandle {
   }) => void
 }
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
@@ -42,6 +47,7 @@ const modelsStore = useAiModelsStore()
 const chat = useAiChatStore()
 
 const selectedModelId = ref<string | null>(null)
+const selectedReasoning = ref<AiReasoningLevel | ''>('')
 const selectedLedgerId = ref('')
 const draft = ref('')
 const sending = ref(false)
@@ -57,7 +63,9 @@ const confirmingCard = ref<AiChatDraftCard | null>(null)
 
 const modelOptions = computed(() =>
   modelsStore.availableModels.map((model) => ({
-    label: model.isOwner ? model.name : `${model.name} · ${model.ownerName}`,
+    label: model.isOwner
+      ? `${model.providerName} / ${model.name}`
+      : `${model.providerName} / ${model.name} · ${model.ownerName}`,
     value: model.id,
   })),
 )
@@ -67,6 +75,27 @@ const activeModel = computed(
     modelsStore.availableModels.find(
       (model) => model.id === selectedModelId.value,
     ) ?? null,
+)
+
+function reasoningLabel(level: string): string {
+  const key = `aiModels.reasoning.${level}`
+  return te(key) ? t(key) : level
+}
+
+function preferredReasoning(levels: AiReasoningLevel[]): AiReasoningLevel | '' {
+  if (levels.length === 0) return ''
+  return (
+    levels.find((level) => level.toLowerCase() === 'off') ??
+    levels.find((level) => level.toLowerCase() === 'none') ??
+    levels[0]!
+  )
+}
+
+const reasoningOptions = computed(() =>
+  (activeModel.value?.reasoningLevels ?? []).map((level) => ({
+    label: reasoningLabel(level),
+    value: level,
+  })),
 )
 
 const ledgerOptions = computed(() => [
@@ -116,6 +145,20 @@ watch(
     const ids = new Set(modelsStore.availableModels.map((model) => model.id))
     if (!selectedModelId.value || !ids.has(selectedModelId.value)) {
       selectedModelId.value = modelsStore.effectiveDefaultId
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => {
+    const model = activeModel.value
+    return model ? `${model.id}:${model.reasoningLevels.join(',')}` : ''
+  },
+  () => {
+    const levels = activeModel.value?.reasoningLevels ?? []
+    if (!selectedReasoning.value || !levels.includes(selectedReasoning.value)) {
+      selectedReasoning.value = preferredReasoning(levels)
     }
   },
   { immediate: true },
@@ -256,6 +299,7 @@ async function send() {
     image: image
       ? { dataUrl: image.dataUrl, name: image.name }
       : undefined,
+    reasoningLevel: selectedReasoning.value || undefined,
   }
 
   try {
@@ -449,6 +493,16 @@ onMounted(async () => {
           :options="ledgerOptions"
           :consistent-menu-width="false"
           class="toolbar-select ledger-select"
+        />
+      </n-el>
+      <n-el v-if="reasoningOptions.length > 0" class="toolbar-field">
+        <n-el tag="span" class="toolbar-label">{{ t('aiAssistant.reasoning') }}</n-el>
+        <n-select
+          v-model:value="selectedReasoning"
+          size="small"
+          :options="reasoningOptions"
+          :consistent-menu-width="false"
+          class="toolbar-select reasoning-select"
         />
       </n-el>
       <n-tag
@@ -825,6 +879,10 @@ onMounted(async () => {
 
 .ledger-select {
   width: 200px;
+}
+
+.reasoning-select {
+  width: 170px;
 }
 
 .chat-panel {
@@ -1219,7 +1277,8 @@ onMounted(async () => {
   }
 
   .model-select,
-  .ledger-select {
+  .ledger-select,
+  .reasoning-select {
     width: 100%;
   }
 

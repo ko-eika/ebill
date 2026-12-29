@@ -172,7 +172,7 @@ fn db_initializes_latest_schema() {
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
     assert_eq!(version, latest_schema_version());
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     let count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
@@ -180,8 +180,13 @@ fn db_initializes_latest_schema() {
             |r| r.get(0),
         )
         .unwrap();
-    assert!(count >= 13);
-    for table in ["ai_models", "ai_model_shares", "ai_user_prefs"] {
+    assert!(count >= 15);
+    for table in [
+        "ai_providers",
+        "ai_provider_shares",
+        "ai_models",
+        "ai_user_prefs",
+    ] {
         assert_eq!(
             count_of(
                 &conn,
@@ -210,10 +215,10 @@ fn count_of(conn: &Connection, sql: &str) -> i64 {
 
 #[test]
 fn db_records_baseline_migration() {
-    assert_eq!(latest_schema_version(), 10);
+    assert_eq!(latest_schema_version(), 11);
     let dir = tempfile::tempdir().unwrap();
     let conn = open_db(dir.path()).expect("open fresh db");
-    assert_eq!(user_version_of(&conn), 10);
+    assert_eq!(user_version_of(&conn), 11);
     let (name, checksum): (String, String) = conn
         .query_row(
             "SELECT name, checksum FROM schema_migrations WHERE version = 9",
@@ -232,7 +237,16 @@ fn db_records_baseline_migration() {
         .unwrap();
     assert_eq!(name10, "0002_ai");
     assert_eq!(checksum10.len(), 64);
-    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 2);
+    let (name11, checksum11): (String, String) = conn
+        .query_row(
+            "SELECT name, checksum FROM schema_migrations WHERE version = 11",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(name11, "0003_ai_providers");
+    assert_eq!(checksum11.len(), 64);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 3);
 }
 
 #[test]
@@ -254,9 +268,9 @@ fn db_reopen_is_idempotent_and_keeps_data() {
         .unwrap()
     };
     let conn = open_db(dir.path()).unwrap();
-    assert_eq!(user_version_of(&conn), 10);
+    assert_eq!(user_version_of(&conn), 11);
     assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM users"), 1);
-    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 2);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 3);
     let applied_at2: i64 = conn
         .query_row(
             "SELECT applied_at FROM schema_migrations WHERE version = 9",
@@ -288,17 +302,17 @@ fn db_backfills_legacy_v9_without_migration_table() {
         )
     };
     let conn = open_db(dir.path()).expect("open legacy v9 db");
-    assert_eq!(user_version_of(&conn), 10, "旧 v9 库应升级到最新版本");
+    assert_eq!(user_version_of(&conn), 11, "旧 v9 库应升级到最新版本");
     let tables_after = count_of(
         &conn,
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
     );
     assert_eq!(
         tables_after,
-        tables_before + 4,
-        "应新增 schema_migrations 与 AI 三张表"
+        tables_before + 5,
+        "应新增 schema_migrations、AI 偏好表与供应商 / 共享 / 模型三张表"
     );
-    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 2);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 3);
     assert_eq!(
         count_of(
             &conn,
@@ -446,4 +460,182 @@ fn migrate_rejects_non_ascending_versions() {
     let err = migrate(&mut conn, &migrations).unwrap_err();
     assert!(err.contains("严格递增"), "{err}");
     assert_eq!(user_version_of(&conn), 0, "校验失败不应写入任何内容");
+}
+
+#[test]
+fn db_migrates_v10_ai_models_to_provider_and_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("eika-bill.db");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(include_str!("../migrations/0001_baseline_v9.sql"))
+            .unwrap();
+        conn.execute_batch(include_str!("../migrations/0002_ai.sql"))
+            .unwrap();
+        conn.pragma_update(None, "user_version", 10).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, display_name, password_hash, created_at) VALUES
+               ('u1', 'alice', 'Alice', 'x', 1),
+               ('u2', 'bob', 'Bob', 'x', 1);
+             INSERT INTO ai_models (id, owner_id, name, base_url, api_key, model, temperature,
+                max_tokens, reasoning, supports_tools, supports_vision, extra_body, enabled,
+                visibility, created_at, updated_at) VALUES
+               ('101', 'u1', 'Qwen A', 'http://127.0.0.1:1234/v1', 'k1', 'qwen/qwen3.5-9b', 0.2,
+                1024, 0, 1, 1, '{\"top_p\":0.9}', 1, 'shared', 1000, 2000),
+               ('102', 'u1', 'Qwen B', 'http://127.0.0.1:1234/v1', 'k1', 'qwen/qwen3.5-4b', 0.3,
+                2048, 0, 1, 0, '', 1, 'shared', 1100, 2100),
+               ('103', 'u1', 'Reasoner', 'https://api.example.com/v1', 'k2', 'r1', 0.1,
+                4096, 1, 0, 0, '', 1, 'private', 1200, 2200);
+             INSERT INTO ai_model_shares (model_id, user_id, created_at) VALUES
+               ('101', 'u2', 1300),
+               ('102', 'u2', 1310);
+             INSERT INTO ai_user_prefs (user_id, default_model_id, updated_at) VALUES
+               ('u2', '101', 1400);",
+        )
+        .unwrap();
+    }
+    let conn = open_db(dir.path()).expect("migrate v10 -> v11");
+    assert_eq!(user_version_of(&conn), 11);
+
+    // 同供应商同密钥同可见性同授权名单的两个旧模型合并到一个供应商；不同地址的模型单独成供应商
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM ai_providers"), 2);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM ai_models"), 3);
+    let p_a: String = conn
+        .query_row(
+            "SELECT provider_id FROM ai_models WHERE id = '101'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let p_b: String = conn
+        .query_row(
+            "SELECT provider_id FROM ai_models WHERE id = '102'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let p_c: String = conn
+        .query_row(
+            "SELECT provider_id FROM ai_models WHERE id = '103'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(p_a, p_b, "同配置旧模型应并入同一供应商");
+    assert_ne!(p_a, p_c, "不同接口地址的模型应分属不同供应商");
+    assert_eq!(
+        count_of(&conn, "SELECT COUNT(*) FROM ai_providers WHERE id = 'p101'"),
+        1
+    );
+    assert_eq!(
+        count_of(
+            &conn,
+            "SELECT COUNT(*) FROM ai_provider_shares WHERE provider_id = 'p101' AND user_id = 'u2'"
+        ),
+        1
+    );
+    let (name, protocol, base_url, api_key, visibility): (String, String, String, String, String) =
+        conn.query_row(
+            "SELECT name, protocol, base_url, api_key, visibility FROM ai_providers WHERE id = 'p101'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(name, "Qwen A");
+    assert_eq!(protocol, "openai");
+    assert_eq!(base_url, "http://127.0.0.1:1234/v1");
+    assert_eq!(api_key, "k1");
+    assert_eq!(visibility, "shared");
+
+    // 旧能力映射：vision / reasoning / max_tokens / extra_body / 测试记录字段保留
+    let (ctx, max_out, inputs, levels, mapping, default_level, extra, tools): (
+        i64,
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+    ) = conn
+        .query_row(
+            "SELECT context_window, max_output_tokens, input_types, reasoning_levels,
+                    reasoning_mapping, default_reasoning_level, extra_body, supports_tools
+             FROM ai_models WHERE id = '101'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(ctx, 32768);
+    assert_eq!(max_out, 1024);
+    assert_eq!(inputs, "[\"text\",\"image\"]");
+    assert_eq!(levels, "[\"off\"]");
+    assert_eq!(default_level, "off");
+    assert!(mapping.contains("reasoning_effort"));
+    assert_eq!(extra, "{\"top_p\":0.9}");
+    assert_eq!(tools, 1);
+
+    let (inputs_c, levels_c, mapping_c, default_c): (String, String, String, String) = conn
+        .query_row(
+            "SELECT input_types, reasoning_levels, reasoning_mapping, default_reasoning_level
+             FROM ai_models WHERE id = '103'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(inputs_c, "[\"text\"]");
+    assert_eq!(levels_c, "[\"off\",\"low\",\"medium\",\"high\"]");
+    assert_eq!(default_c, "medium");
+    assert!(mapping_c.contains("\"medium\":{\"reasoning_effort\":\"medium\"}"));
+
+    // 模型 id 不变，默认模型偏好保持有效；旧表已移除
+    let pref: String = conn
+        .query_row(
+            "SELECT default_model_id FROM ai_user_prefs WHERE user_id = 'u2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(pref, "101");
+    for gone in ["ai_model_shares", "ai_models_v11"] {
+        assert_eq!(
+            count_of(
+                &conn,
+                &format!("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='{gone}'")
+            ),
+            0
+        );
+    }
+    // 外键级联：删除供应商会级联删模型并清空默认模型偏好
+    conn.execute("DELETE FROM ai_providers WHERE id = 'p101'", [])
+        .unwrap();
+    assert_eq!(
+        count_of(
+            &conn,
+            "SELECT COUNT(*) FROM ai_models WHERE id IN ('101','102')"
+        ),
+        0
+    );
+    assert_eq!(
+        count_of(
+            &conn,
+            "SELECT COUNT(*) FROM ai_user_prefs WHERE user_id = 'u2' AND default_model_id IS NULL"
+        ),
+        1
+    );
+    assert_eq!(
+        count_of(&conn, "SELECT COUNT(*) FROM ai_models WHERE id = '103'"),
+        1
+    );
 }

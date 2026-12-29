@@ -165,6 +165,83 @@ fn model_payload(base_url: &str, extra: Value) -> Value {
     base
 }
 
+fn merge_json(mut base: Value, extra: Value) -> Value {
+    if let (Some(obj), Some(patch)) = (base.as_object_mut(), extra.as_object()) {
+        for (k, v) in patch {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    base
+}
+
+fn provider_payload(base_url: &str, extra: Value) -> Value {
+    merge_json(
+        json!({
+            "name": "本地供应商",
+            "baseUrl": base_url,
+            "apiKey": "",
+            "enabled": true,
+            "visibility": "private",
+            "sharedUserIds": []
+        }),
+        extra,
+    )
+}
+
+fn model_fields(extra: Value) -> Value {
+    merge_json(
+        json!({
+            "name": "模型",
+            "model": "qwen/qwen3.5-9b",
+            "contextWindow": 32768,
+            "maxOutputTokens": 2048,
+            "inputTypes": ["text", "image"],
+            "supportsTools": true,
+            "temperature": 0.2,
+            "extraBody": "",
+            "enabled": true
+        }),
+        extra,
+    )
+}
+
+async fn create_provider(
+    app: &Router,
+    cookie: &str,
+    csrf: &str,
+    payload: Value,
+) -> (StatusCode, Value) {
+    let (status, _, body) = send(
+        app,
+        Method::POST,
+        "/api/ai/providers",
+        Some(payload),
+        Some(cookie),
+        Some(csrf),
+    )
+    .await;
+    (status, parse(&body))
+}
+
+async fn create_nested_model(
+    app: &Router,
+    cookie: &str,
+    csrf: &str,
+    provider_id: &str,
+    payload: Value,
+) -> (StatusCode, Value) {
+    let (status, _, body) = send(
+        app,
+        Method::POST,
+        &format!("/api/ai/providers/{provider_id}/models"),
+        Some(payload),
+        Some(cookie),
+        Some(csrf),
+    )
+    .await;
+    (status, parse(&body))
+}
+
 // ---------- 模拟上游 ----------
 
 #[derive(Clone)]
@@ -1122,4 +1199,703 @@ async fn ai_chat_vision_permissions_and_errors() {
     assert_eq!(parse(&body)["error"]["code"], "AI_UPSTREAM_ERROR");
     assert!(text.contains("模型服务调用失败"));
     assert!(!text.contains("k1"));
+}
+
+// ---------- 用例：供应商 + 模型列表（新接口）CRUD、共享与校验 ----------
+
+#[tokio::test]
+async fn ai_providers_and_models_crud_and_sharing() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = make_app(dir.path());
+    let (admin_cookie, admin_csrf, _admin_id) = setup_admin(&app).await;
+    let bob_id = create_user(&app, &admin_cookie, &admin_csrf, "bob").await;
+    let (bob_cookie, bob_csrf, _) = login(&app, "bob", "password456").await;
+
+    // 未登录
+    let (status, _, body) = send(&app, Method::GET, "/api/ai/providers", None, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(parse(&body)["error"]["code"], "UNAUTHENTICATED");
+
+    // 创建供应商：地址规范化、密钥只写不读、协议默认 openai
+    let (status, v) = create_provider(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        provider_payload(
+            "http://127.0.0.1:1234/v1/",
+            json!({ "name": "本机 LM Studio", "apiKey": "prov-secret" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let provider_id = v["provider"]["id"].as_str().unwrap().to_string();
+    let provider_text = v.to_string();
+    assert!(!provider_text.contains("prov-secret"), "响应不得回显密钥");
+    assert!(!provider_text.contains("\"apiKey\""));
+    assert_eq!(v["provider"]["protocol"], "openai");
+    assert_eq!(v["provider"]["baseUrl"], "http://127.0.0.1:1234/v1");
+    assert_eq!(v["provider"]["hasApiKey"], true);
+    assert_eq!(v["provider"]["visibility"], "private");
+    assert_eq!(v["provider"]["isOwner"], true);
+    assert_eq!(v["provider"]["modelCount"], 0);
+
+    // 同一供应商下创建多个模型：上下文、最大输出、输入类型、推理等级与映射
+    let (status, v) = create_nested_model(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        &provider_id,
+        model_fields(json!({
+            "name": "Qwen3.5 9B",
+            "model": "qwen/qwen3.5-9b",
+            "contextWindow": 262144,
+            "maxOutputTokens": 8192,
+            "inputTypes": ["image", "text"],
+            "temperature": 0.3,
+            "reasoningLevels": ["off", "low", "medium", "high"],
+            "reasoningMapping": {
+                "off": { "reasoning_effort": "none" },
+                "low": { "reasoning_effort": "low" },
+                "medium": { "reasoning_effort": "medium" },
+                "high": { "reasoning_effort": "high" }
+            },
+            "defaultReasoningLevel": "off"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let model_a_id = v["model"]["id"].as_str().unwrap().to_string();
+    let m = &v["model"];
+    assert_eq!(m["providerId"], provider_id.as_str());
+    assert_eq!(m["providerName"], "本机 LM Studio");
+    assert_eq!(m["providerProtocol"], "openai");
+    assert_eq!(m["providerEnabled"], true);
+    assert_eq!(m["name"], "Qwen3.5 9B");
+    assert_eq!(m["model"], "qwen/qwen3.5-9b");
+    assert_eq!(m["contextWindow"], 262144);
+    assert_eq!(m["maxOutputTokens"], 8192);
+    assert_eq!(m["maxTokens"], 8192);
+    assert_eq!(m["inputTypes"], json!(["text", "image"]));
+    assert_eq!(m["supportsVision"], true);
+    assert_eq!(m["supportsTools"], true);
+    assert_eq!(m["reasoning"], true);
+    assert_eq!(
+        m["reasoningLevels"],
+        json!(["off", "low", "medium", "high"])
+    );
+    assert_eq!(m["defaultReasoningLevel"], "off");
+    assert_eq!(m["reasoningMapping"]["high"]["reasoning_effort"], "high");
+    assert_eq!(m["temperature"], 0.3);
+    assert_eq!(m["baseUrl"], "http://127.0.0.1:1234/v1");
+    assert_eq!(m["hasApiKey"], true);
+    assert_eq!(m["isOwner"], true);
+    assert_eq!(m["enabled"], true);
+    assert_eq!(m["modelEnabled"], true);
+
+    // 最小字段模型：走新接口默认值（上下文 32768 / 最大输出 4096 / 仅文本 / 无推理等级）
+    let (status, v) = create_nested_model(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        &provider_id,
+        json!({ "name": "纯文本模型", "model": "plain-model" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let model_b_id = v["model"]["id"].as_str().unwrap().to_string();
+    let m = &v["model"];
+    assert_eq!(m["contextWindow"], 32768);
+    assert_eq!(m["maxOutputTokens"], 4096);
+    assert_eq!(m["inputTypes"], json!(["text"]));
+    assert_eq!(m["supportsVision"], false);
+    assert_eq!(m["supportsTools"], true);
+    assert_eq!(m["reasoning"], false);
+    assert_eq!(m["reasoningLevels"], json!([]));
+    assert_eq!(m["reasoningMapping"], json!({}));
+    assert!(m["defaultReasoningLevel"].is_null());
+    assert_eq!(m["temperature"], 0.2);
+
+    // 列表：供应商内嵌模型列表、模型列表与旧接口兼容
+    let (status, _, body) = send(
+        &app,
+        Method::GET,
+        "/api/ai/providers",
+        None,
+        Some(&admin_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let v = parse(&body);
+    let providers = v["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0]["modelCount"], 2);
+    let models = providers[0]["models"].as_array().unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["id"], model_a_id.as_str());
+    assert_eq!(models[1]["id"], model_b_id.as_str());
+    let (_, _, body) = send(
+        &app,
+        Method::GET,
+        "/api/ai/models",
+        None,
+        Some(&admin_cookie),
+        None,
+    )
+    .await;
+    let v = parse(&body);
+    assert_eq!(v["models"].as_array().unwrap().len(), 2);
+    assert!(v["defaultModelId"].is_null());
+
+    // 共享给 bob（部分更新：不传密钥与地址应保持原值）
+    let (status, _, body) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/ai/providers/{provider_id}"),
+        Some(json!({ "visibility": "shared", "sharedUserIds": [bob_id] })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let v = parse(&body);
+    assert_eq!(v["provider"]["visibility"], "shared");
+    assert_eq!(v["provider"]["sharedUserIds"], json!([bob_id]));
+    assert_eq!(v["provider"]["baseUrl"], "http://127.0.0.1:1234/v1");
+    assert_eq!(v["provider"]["hasApiKey"], true, "未传 apiKey 应保留原密钥");
+
+    // bob 可见整个供应商与其下所有模型，但看不到地址 / 密钥 / 映射细节
+    let (_, _, body) = send(
+        &app,
+        Method::GET,
+        "/api/ai/providers",
+        None,
+        Some(&bob_cookie),
+        None,
+    )
+    .await;
+    let v = parse(&body);
+    let bob_providers = v["providers"].as_array().unwrap();
+    assert_eq!(bob_providers.len(), 1);
+    assert_eq!(bob_providers[0]["isOwner"], false);
+    assert_eq!(bob_providers[0]["hasApiKey"], true);
+    assert!(bob_providers[0]["baseUrl"].is_null());
+    assert_eq!(bob_providers[0]["sharedUserIds"], json!([]));
+    let bob_models = bob_providers[0]["models"].as_array().unwrap();
+    assert_eq!(bob_models.len(), 2);
+    assert_eq!(bob_models[0]["isOwner"], false);
+    assert!(bob_models[0]["baseUrl"].is_null());
+    assert!(bob_models[0]["extraBody"].is_null());
+    assert!(bob_models[0]["reasoningMapping"].is_null());
+    assert_eq!(
+        bob_models[0]["reasoningLevels"],
+        json!(["off", "low", "medium", "high"])
+    );
+    assert_eq!(bob_models[0]["defaultReasoningLevel"], "off");
+
+    // bob 只能使用，不可管理供应商 / 模型 / 探针
+    let (status, v) = create_nested_model(
+        &app,
+        &bob_cookie,
+        &bob_csrf,
+        &provider_id,
+        model_fields(json!({ "name": "越权模型" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(v["error"]["code"], "AI_PROVIDER_NOT_FOUND");
+    for (method, uri, payload) in [
+        (
+            Method::PATCH,
+            format!("/api/ai/providers/{provider_id}"),
+            Some(json!({ "name": "被改名" })),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/ai/providers/{provider_id}"),
+            None,
+        ),
+        (
+            Method::PATCH,
+            format!("/api/ai/models/{model_a_id}"),
+            Some(json!({ "name": "被改名" })),
+        ),
+        (Method::DELETE, format!("/api/ai/models/{model_a_id}"), None),
+        (
+            Method::POST,
+            "/api/ai/models/test".to_string(),
+            Some(json!({ "id": model_a_id })),
+        ),
+    ] {
+        let (status, _, _) = send(
+            &app,
+            method,
+            &uri,
+            payload,
+            Some(&bob_cookie),
+            Some(&bob_csrf),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "非所有者访问 {uri} 应 404");
+    }
+
+    // bob 设为默认模型
+    let (status, _, body) = send(
+        &app,
+        Method::PUT,
+        "/api/ai/prefs",
+        Some(json!({ "defaultModelId": model_a_id })),
+        Some(&bob_cookie),
+        Some(&bob_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(parse(&body)["defaultModelId"], model_a_id.as_str());
+
+    // 校验错误
+    let (status, v) = create_provider(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        provider_payload(
+            "http://127.0.0.1:1234/v1",
+            json!({ "protocol": "anthropic" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(v["error"]["code"], "INVALID_INPUT");
+    assert_eq!(v["error"]["details"][0]["path"], "protocol");
+    let (status, v) = create_provider(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        provider_payload("ftp://bad", json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(v["error"]["details"][0]["path"], "baseUrl");
+
+    let bad_models = [
+        json!({ "name": "", "model": "x" }),
+        json!({ "name": "缺模型" }),
+        json!({ "name": "坏输入类型", "model": "x", "inputTypes": ["image"] }),
+        json!({ "name": "输入类型未知", "model": "x", "inputTypes": ["text", "smell"] }),
+        json!({ "name": "上下文过小", "model": "x", "contextWindow": 512 }),
+        json!({ "name": "输出超过上下文", "model": "x", "contextWindow": 2048, "maxOutputTokens": 4096 }),
+        json!({ "name": "等级名含空格", "model": "x", "reasoningLevels": ["very high"] }),
+        json!({ "name": "等级名过长", "model": "x", "reasoningLevels": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"] }),
+        json!({
+            "name": "等级过多",
+            "model": "x",
+            "reasoningLevels": ["l1","l2","l3","l4","l5","l6","l7","l8","l9","l10","l11","l12","l13"]
+        }),
+        json!({
+            "name": "映射非对象",
+            "model": "x",
+            "reasoningLevels": ["off"],
+            "reasoningMapping": { "off": "none" }
+        }),
+        json!({
+            "name": "默认等级不在列表",
+            "model": "x",
+            "reasoningLevels": ["off", "high"],
+            "defaultReasoningLevel": "low"
+        }),
+    ];
+    for payload in bad_models {
+        let (status, v) = create_nested_model(
+            &app,
+            &admin_cookie,
+            &admin_csrf,
+            &provider_id,
+            payload.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "应拒绝 {payload}");
+        assert_eq!(v["error"]["code"], "INVALID_INPUT");
+    }
+
+    // 清除 / 重设密钥
+    let (status, _, body) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/ai/providers/{provider_id}"),
+        Some(json!({ "clearApiKey": true })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(parse(&body)["provider"]["hasApiKey"], false);
+    let (status, _, body) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/ai/providers/{provider_id}"),
+        Some(json!({ "apiKey": "new-key" })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(parse(&body)["provider"]["hasApiKey"], true);
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert!(!text.contains("new-key"));
+
+    // CSRF
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/providers",
+        Some(provider_payload("http://127.0.0.1:1234/v1", json!({}))),
+        Some(&admin_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(parse(&body)["error"]["code"], "CSRF_INVALID");
+
+    // 删除供应商：级联删除模型并清空他人的默认模型
+    let (status, _, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/ai/providers/{provider_id}"),
+        None,
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(
+        &app,
+        Method::GET,
+        "/api/ai/models",
+        None,
+        Some(&admin_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(parse(&body)["models"].as_array().unwrap().len(), 0);
+    let (_, _, body) = send(
+        &app,
+        Method::GET,
+        "/api/ai/prefs",
+        None,
+        Some(&bob_cookie),
+        None,
+    )
+    .await;
+    assert!(parse(&body)["defaultModelId"].is_null());
+}
+
+// ---------- 用例：推理等级与参数映射、输入类型、上下文预算、供应商停用 ----------
+
+#[tokio::test]
+async fn ai_chat_reasoning_mapping_input_types_and_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = make_app(dir.path());
+    let (admin_cookie, admin_csrf, _) = setup_admin(&app).await;
+    let (base_url, mock) = start_mock().await;
+
+    let (status, v) = create_provider(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        provider_payload(&base_url, json!({ "apiKey": "reason-key" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let provider_id = v["provider"]["id"].as_str().unwrap().to_string();
+
+    let (status, v) = create_nested_model(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        &provider_id,
+        model_fields(json!({
+            "name": "推理模型",
+            "model": "custom-model",
+            "contextWindow": 4096,
+            "maxOutputTokens": 1024,
+            "inputTypes": ["text"],
+            "supportsTools": false,
+            "temperature": 0.4,
+            "extraBody": "{\"presence_penalty\":0.1}",
+            "reasoningLevels": ["off", "high", "xhigh"],
+            "reasoningMapping": {
+                "off": { "chat_template_kwargs": { "enable_thinking": false } },
+                "high": {
+                    "reasoning_effort": "high",
+                    "chat_template_kwargs": { "enable_thinking": true }
+                },
+                "xhigh": {
+                    "reasoning_effort": "xhigh",
+                    "chat_template_kwargs": { "enable_thinking": true }
+                }
+            },
+            "defaultReasoningLevel": "off"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let model_id = v["model"]["id"].as_str().unwrap().to_string();
+
+    // 默认等级 off：注入自定义映射（chat_template_kwargs），不出现 reasoning_effort
+    mock.push_reply(200, text_reply("收到"));
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": model_id,
+            "messages": [{ "role": "user", "content": "你好" }]
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let v = parse(&body);
+    assert_eq!(v["reply"], "收到");
+    assert_eq!(v["reasoningLevel"], "off");
+    let req = mock.requests().pop().unwrap();
+    assert_eq!(req.auth.as_deref(), Some("Bearer reason-key"));
+    assert_eq!(req.body["model"], "custom-model");
+    assert_eq!(req.body["max_tokens"], 1024);
+    assert_eq!(req.body["temperature"], 0.4);
+    assert!(req.body.get("reasoning_effort").is_none());
+    assert_eq!(req.body["chat_template_kwargs"]["enable_thinking"], false);
+    assert_eq!(req.body["presence_penalty"], 0.1);
+    assert!(req.body.get("tools").is_none());
+
+    // 指定 high：注入该等级的映射（多个字段）
+    mock.push_reply(200, text_reply("深度回答"));
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": model_id,
+            "messages": [{ "role": "user", "content": "分析一下" }],
+            "reasoningLevel": "high"
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(parse(&body)["reasoningLevel"], "high");
+    let req = mock.requests().pop().unwrap();
+    assert_eq!(req.body["reasoning_effort"], "high");
+    assert_eq!(req.body["chat_template_kwargs"]["enable_thinking"], true);
+
+    // 自定义动态等级 xhigh（不在旧固定枚举内）：按模型配置的映射注入
+    mock.push_reply(200, text_reply("超深回答"));
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": model_id,
+            "messages": [{ "role": "user", "content": "再深入分析" }],
+            "reasoningLevel": "xhigh"
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(parse(&body)["reasoningLevel"], "xhigh");
+    let req = mock.requests().pop().unwrap();
+    assert_eq!(req.body["reasoning_effort"], "xhigh");
+    assert_eq!(req.body["chat_template_kwargs"]["enable_thinking"], true);
+
+    // 不支持的推理等级 → 400，不调用上游
+    let before = mock.requests().len();
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": model_id,
+            "messages": [{ "role": "user", "content": "你好" }],
+            "reasoningLevel": "ultra"
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let v = parse(&body);
+    assert_eq!(v["error"]["code"], "INVALID_INPUT");
+    assert_eq!(v["error"]["details"][0]["path"], "reasoningLevel");
+    assert_eq!(mock.requests().len(), before);
+
+    // 输入类型仅文本 → 发图 400 AI_VISION_UNSUPPORTED，不调用上游
+    let data_url = "data:image/png;base64,iVBORw0KGgo=";
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": model_id,
+            "messages": [{ "role": "user", "content": "看小票" }],
+            "image": { "dataUrl": data_url }
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(parse(&body)["error"]["code"], "AI_VISION_UNSUPPORTED");
+    assert_eq!(mock.requests().len(), before);
+
+    // 上下文预算：4096 - 1024 = 3072 字符，两条 1900 字符共 3800 超出 → 400
+    let chunk = "字".repeat(1900);
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": model_id,
+            "messages": [
+                { "role": "user", "content": chunk },
+                { "role": "assistant", "content": "好" },
+                { "role": "user", "content": chunk }
+            ]
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let v = parse(&body);
+    assert_eq!(v["error"]["code"], "INVALID_INPUT");
+    assert_eq!(v["error"]["details"][0]["path"], "messages");
+    assert!(v["error"]["details"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("上下文"));
+    assert_eq!(mock.requests().len(), before);
+
+    // 未配置推理等级的模型：指定推理等级 → 400；不指定可正常对话且不注入推理参数
+    let (status, v) = create_nested_model(
+        &app,
+        &admin_cookie,
+        &admin_csrf,
+        &provider_id,
+        model_fields(json!({
+            "name": "无推理模型",
+            "model": "plain-model",
+            "maxOutputTokens": 1024,
+            "inputTypes": ["text"],
+            "supportsTools": false,
+            "reasoningLevels": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let plain_id = v["model"]["id"].as_str().unwrap().to_string();
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": plain_id,
+            "messages": [{ "role": "user", "content": "你好" }],
+            "reasoningLevel": "low"
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let v = parse(&body);
+    assert_eq!(v["error"]["details"][0]["path"], "reasoningLevel");
+    assert!(v["error"]["details"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("未配置推理等级"));
+    mock.push_reply(200, text_reply("普通回复"));
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": plain_id,
+            "messages": [{ "role": "user", "content": "你好" }]
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let v = parse(&body);
+    assert!(v["reasoningLevel"].is_null());
+    let req = mock.requests().pop().unwrap();
+    assert!(req.body.get("reasoning_effort").is_none());
+    assert!(req.body.get("chat_template_kwargs").is_none());
+    assert_eq!(req.body["max_tokens"], 1024);
+
+    // 探针：用 providerId 复用已保存的地址与密钥，按请求里的新字段解析推理映射与额外参数
+    mock.push_reply(200, text_reply("正常"));
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/models/test",
+        Some(json!({
+            "providerId": provider_id,
+            "model": "draft-model",
+            "supportsTools": false,
+            "temperature": 0.1,
+            "extraBody": "{\"top_p\":0.8}",
+            "reasoningLevels": ["off", "high"],
+            "reasoningMapping": {
+                "off": { "reasoning_effort": "none" },
+                "high": { "reasoning_effort": "high" }
+            },
+            "defaultReasoningLevel": "high"
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let v = parse(&body);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["checks"].as_array().unwrap().len(), 1);
+    let req = mock.requests().pop().unwrap();
+    assert_eq!(req.auth.as_deref(), Some("Bearer reason-key"));
+    assert_eq!(req.body["model"], "draft-model");
+    assert_eq!(req.body["reasoning_effort"], "high");
+    assert_eq!(req.body["top_p"], 0.8);
+    assert_eq!(req.body["temperature"], 0.1);
+
+    // 供应商停用 → 400 AI_PROVIDER_DISABLED，不调用上游
+    let (status, _, _) = send(
+        &app,
+        Method::PATCH,
+        &format!("/api/ai/providers/{provider_id}"),
+        Some(json!({ "enabled": false })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let before = mock.requests().len();
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "modelId": plain_id,
+            "messages": [{ "role": "user", "content": "在吗" }]
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(parse(&body)["error"]["code"], "AI_PROVIDER_DISABLED");
+    assert_eq!(mock.requests().len(), before);
 }

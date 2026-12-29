@@ -60,6 +60,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0002_ai",
         sql: include_str!("../migrations/0002_ai.sql"),
     },
+    Migration {
+        version: 11,
+        name: "0003_ai_providers",
+        sql: include_str!("../migrations/0003_ai_providers.sql"),
+    },
 ];
 
 /// 基线结构版本：低于该版本的库不做自动升级，直接拒绝启动。
@@ -113,6 +118,52 @@ pub fn open_db(data_dir: &Path) -> Result<Connection, String> {
 ///   再按序应用 `version > user_version` 的待应用迁移。
 /// - `user_version < 基线` 或 `> 最新`：拒绝启动且不写入任何内容。
 pub fn migrate(conn: &mut Connection, migrations: &[Migration]) -> Result<(), String> {
+    // 结构重建类迁移（如 v11 拆分 ai_models）需要在关闭外键约束下重建表；
+    // `PRAGMA foreign_keys` 在事务内无效，因此先在事务外切换，迁移完成后再做完整性校验并恢复。
+    let fk_was_on: i64 = conn
+        .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+        .unwrap_or(0);
+    if fk_was_on != 0 {
+        conn.pragma_update(None, "foreign_keys", "OFF")
+            .map_err(|e| format!("临时关闭外键检查失败：{e}"))?;
+    }
+    let result = migrate_inner(conn, migrations);
+    if fk_was_on != 0 {
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| match &result {
+                Ok(()) => format!("恢复外键检查失败：{e}"),
+                Err(err) => format!("{err}；恢复外键检查失败：{e}"),
+            })?;
+    }
+    result?;
+    if fk_was_on != 0 {
+        check_foreign_keys(conn)?;
+    }
+    Ok(())
+}
+
+/// 迁移后的外键完整性检查：任何悬空引用都视为迁移失败，避免留下损坏的库。
+fn check_foreign_keys(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("PRAGMA foreign_key_check")
+        .map_err(|e| format!("执行外键检查失败：{e}"))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| format!("执行外键检查失败：{e}"))?;
+    if let Some(row) = rows
+        .next()
+        .map_err(|e| format!("读取外键检查结果失败：{e}"))?
+    {
+        let table: String = row.get(0).unwrap_or_default();
+        let parent: String = row.get(2).unwrap_or_default();
+        return Err(format!(
+            "迁移后外键检查失败：表 {table} 引用了父表 {parent} 中不存在的记录"
+        ));
+    }
+    Ok(())
+}
+
+fn migrate_inner(conn: &mut Connection, migrations: &[Migration]) -> Result<(), String> {
     let baseline = migrations
         .first()
         .ok_or_else(|| "迁移列表为空".to_string())?

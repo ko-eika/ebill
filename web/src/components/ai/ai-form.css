@@ -1,0 +1,249 @@
+/*
+ * AI 供应商 / 模型设置弹窗共用的表单版式。
+ * 统一为「左侧标签列 + 右侧控件列」的横向行式布局：
+ * - 标签列宽度固定，必填星号与提示图标都在标签列内，不再依赖 Naive 的必填星号（避免顺序与对齐错位）
+ * - 每行只放一个字段，控件自然左对齐，不再出现两列高低不齐
+ * 所有选择器都以 .ai-form 或 .ai- 前缀限定，避免影响其它页面。
+ */
+
+/* ---------- 表单行 ---------- */
+
+.ai-form .n-form-item {
+  margin-bottom: 14px;
+}
+
+.ai-form .n-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.ai-form .n-form-item-label {
+  box-sizing: border-box;
+  padding: 0 16px 0 0;
+  color: var(--eb-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ai-form .n-form-item-label__text {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ai-form .n-form-item-blank {
+  width: 100%;
+}
+
+.ai-form .n-form-item-feedback-wrapper {
+  min-height: 0;
+}
+
+.ai-form .n-form-item-feedback-wrapper:not(:empty) {
+  padding-top: 4px;
+}
+
+.ai-form .n-input,
+.ai-form .n-input-number,
+.ai-form .n-select {
+  width: 100%;
+}
+
+.ai-form .n-form-item-blank .n-dynamic-tags {
+  width: 100%;
+}
+
+.ai-form .n-checkbox-group {
+  width: 100%;
+  min-width: 0;
+}
+
+/* ---------- 字段辅助布局 ---------- */
+
+.ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-field-error {
+  color: var(--eb-error);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ai-field-hint {
+  color: var(--eb-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ai-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  min-height: 34px;
+}
+
+/* 均分整行的选项组（如输入类型）：每个选项等宽，右缘与上下输入框对齐 */
+.ai-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.ai-choice-grid .n-checkbox {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--eb-border);
+  border-radius: 8px;
+  background: var(--eb-surface-soft);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.ai-choice-grid .n-checkbox:not(.n-checkbox--disabled):hover {
+  border-color: var(--eb-primary);
+}
+
+.ai-choice-grid .n-checkbox--checked {
+  border-color: var(--eb-primary);
+  background: var(--eb-primary-soft);
+}
+
+.ai-choice-grid .n-checkbox--disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.ai-choice-grid .n-checkbox--disabled .n-checkbox__label {
+  color: var(--eb-text);
+}
+
+/* 开关行：标签在左列，开关靠右缘对齐 */
+.ai-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  min-height: 34px;
+}
+
+/* 动态标签（推理等级）的整行输入框外壳 */
+.ai-tags-field {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--eb-border);
+  border-radius: 8px;
+  background: var(--eb-surface-soft);
+}
+
+.ai-tags-field .n-dynamic-tags {
+  width: 100%;
+}
+
+/* ---------- 分组 ---------- */
+
+.ai-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--eb-border-soft);
+}
+
+.ai-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.ai-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+.ai-section-bar {
+  flex-shrink: 0;
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--eb-primary);
+}
+
+.ai-section-title {
+  color: var(--eb-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---------- JSON 文本域 ---------- */
+
+.ai-json {
+  width: 100%;
+}
+
+.ai-json textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.ai-json-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+/* ---------- 弹窗头部与通用 ---------- */
+
+.ai-enable-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  color: var(--eb-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ai-form-alert {
+  margin-bottom: 14px;
+}
+
+/* ---------- 窄屏：标签改为上下排列 ---------- */
+
+@media (max-width: 640px) {
+  .ai-form .n-form-item--left-labelled {
+    grid-template-areas:
+      "label"
+      "blank"
+      "feedback";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+  }
+
+  .ai-form .n-form-item-label {
+    width: auto !important;
+    min-height: 0;
+    margin-bottom: 4px;
+    padding-right: 0;
+  }
+
+}
