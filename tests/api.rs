@@ -1256,3 +1256,82 @@ async fn attachment_library_requires_manager_permission() {
     .await;
     assert_eq!(status, StatusCode::OK);
 }
+
+/// 由 Node 版 crypto.scrypt 生成的兼容性夹具（密码 parity-pass-123）。
+const LEGACY_SCRYPT_HASH: &str = "scrypt$8jOTL805AU6Jn3nc_Yfl-Q$CNlXMvZeroH8fttk3KOT51LtIXV65fJYYuo030L4T8ocs9kzCf32jFAYN5b5yrgJeUGKc10OKlbbfQKVj1bb1A";
+
+fn stored_hash(dir: &std::path::Path, user_id: &str) -> String {
+    let conn = open_db(dir).unwrap();
+    conn.query_row(
+        "SELECT password_hash FROM users WHERE id = ?1",
+        [user_id],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn login_upgrades_legacy_scrypt_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let conn = open_db(dir.path()).unwrap();
+        conn.execute(
+            "INSERT INTO users (id, username, display_name, password_hash, role, is_active, created_at)
+             VALUES ('u-legacy', 'legacy', 'Legacy', ?1, 'user', 1, 1)",
+            [LEGACY_SCRYPT_HASH],
+        )
+        .unwrap();
+    }
+    let app = create_app(make_state(dir.path(), ""));
+
+    // 失败登录不升级哈希
+    let (status, _, _) = send(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        Some(json_bytes(
+            &json!({ "username": "legacy", "password": "wrong-pass" }),
+        )),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        stored_hash(dir.path(), "u-legacy"),
+        LEGACY_SCRYPT_HASH,
+        "失败登录不应升级哈希"
+    );
+
+    // 成功登录后升级为 argon2id
+    let (status, _, _) = send(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        Some(json_bytes(
+            &json!({ "username": "legacy", "password": "parity-pass-123" }),
+        )),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let upgraded = stored_hash(dir.path(), "u-legacy");
+    assert!(upgraded.starts_with("$argon2id$"), "{upgraded}");
+    assert_ne!(upgraded, LEGACY_SCRYPT_HASH);
+
+    // 升级后仍可用新哈希登录，且不再重复升级
+    let (status, _, _) = send(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        Some(json_bytes(
+            &json!({ "username": "legacy", "password": "parity-pass-123" }),
+        )),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stored_hash(dir.path(), "u-legacy"), upgraded);
+}

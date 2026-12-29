@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::Argon2;
 use axum::body::Bytes;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -276,27 +278,53 @@ pub fn resolve_session(conn: &Connection, token: &str) -> Option<PublicUser> {
     }
 }
 
-// ---------- 密码哈希（与 Node crypto.scrypt 参数一致） ----------
+// ---------- 密码哈希 ----------
+//
+// - 新哈希：argon2id（PHC 字符串 `$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`），
+//   校验时兼容 Spring Security 风格 `{argon2}` 前缀。
+// - 旧哈希：`scrypt$<salt>$<hash>`（与 Node crypto.scrypt 参数一致），**只保留校验**；
+//   用户下次成功登录时机会式升级为 argon2id（见 `needs_rehash` 与 `auth_login`）。
+
+/// Spring Security 风格编码前缀，校验时剥离。
+const ARGON2_PREFIX: &str = "{argon2}";
 
 fn scrypt_params() -> Params {
     Params::new(14, 8, 1).expect("valid scrypt params")
 }
 
+/// 新密码（初始化 / 改密 / 管理员新建与重置）一律使用 argon2id 默认参数。
 pub fn hash_password(password: &str) -> ApiResult<String> {
     let mut salt = [0u8; 16];
     rand::rng().fill_bytes(&mut salt);
-    let mut out = [0u8; 64];
-    scrypt(password.as_bytes(), &salt, &scrypt_params(), &mut out)
-        .map_err(|_| ApiError::internal())?;
-    let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    Ok(format!(
-        "scrypt${}${}",
-        engine.encode(salt),
-        engine.encode(out)
-    ))
+    let salt = SaltString::encode_b64(&salt).map_err(|_| ApiError::internal())?;
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|_| ApiError::internal())
 }
 
+/// 校验密码：同时支持 argon2id（可带 `{argon2}` 前缀）与旧 `scrypt$...` 格式。
 pub fn verify_password(password: &str, stored: &str) -> bool {
+    let raw = stored.strip_prefix(ARGON2_PREFIX).unwrap_or(stored);
+    if raw.starts_with("$argon2") {
+        return match PasswordHash::new(raw) {
+            Ok(parsed) => Argon2::default()
+                .verify_password(password.as_bytes(), &parsed)
+                .is_ok(),
+            Err(_) => false,
+        };
+    }
+    verify_scrypt_password(password, raw)
+}
+
+/// 存量哈希（非 argon2id）需要在下次成功登录时重新哈希。
+pub fn needs_rehash(stored: &str) -> bool {
+    let raw = stored.strip_prefix(ARGON2_PREFIX).unwrap_or(stored);
+    !raw.starts_with("$argon2id$")
+}
+
+/// 旧 Node 版 scrypt 格式校验（`scrypt$<salt base64url>$<hash base64url>`）。
+fn verify_scrypt_password(password: &str, stored: &str) -> bool {
     let parts: Vec<&str> = stored.split('$').collect();
     if parts.len() < 3 || parts[0] != "scrypt" {
         return false;
@@ -463,7 +491,8 @@ pub async fn auth_login(
     let valid = match &user {
         Some(u) => {
             let hash = u.password_hash.clone();
-            tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+            let candidate = password.clone();
+            tokio::task::spawn_blocking(move || verify_password(&candidate, &hash))
                 .await
                 .map_err(|_| ApiError::internal())?
         }
@@ -493,6 +522,37 @@ pub async fn auth_login(
         let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
         create_session(&conn, &user.id, state.cookie_secure, &state.base_path)?
     };
+    // 机会式升级：旧 scrypt 哈希在**成功登录后**重写为 argon2id（失败登录不会触发）。
+    // 升级失败只告警、不影响本次登录；写回时带原哈希条件，避免覆盖并发修改。
+    if needs_rehash(&user.password_hash) {
+        let pwd = password.clone();
+        match tokio::task::spawn_blocking(move || hash_password(&pwd)).await {
+            Ok(Ok(upgraded)) => {
+                let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+                match conn.execute(
+                    "UPDATE users SET password_hash = ?1 WHERE id = ?2 AND password_hash = ?3",
+                    params![upgraded, user.id, user.password_hash],
+                ) {
+                    Ok(changed) => tracing::info!(
+                        user_id = %user.id,
+                        changed,
+                        "登录成功后把密码哈希升级为 argon2id"
+                    ),
+                    Err(err) => tracing::warn!(
+                        user_id = %user.id,
+                        error = %err,
+                        "升级密码哈希失败，保留旧哈希"
+                    ),
+                }
+            }
+            Ok(Err(err)) => tracing::warn!(
+                user_id = %user.id,
+                error = ?err,
+                "生成 argon2id 哈希失败，保留旧哈希"
+            ),
+            Err(_) => tracing::warn!(user_id = %user.id, "密码哈希升级任务异常，保留旧哈希"),
+        }
+    }
     Ok(json_response(
         200,
         &json!({ "user": user.to_public(), "csrfToken": session.csrf_token }),

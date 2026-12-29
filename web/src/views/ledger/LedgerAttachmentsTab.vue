@@ -690,7 +690,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
                       trigger="click"
                       placement="bottom-end"
                       :options="folderMenu()"
-                      @select="(key) => onFolderMenu(String(key), folder)"
+                      @select="(key: string | number) => onFolderMenu(String(key), folder)"
                     >
                       <n-button quaternary circle size="tiny">
                         <template #icon><MoreIcon :size="14" /></template>
@@ -748,7 +748,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
                     trigger="click"
                     placement="bottom-end"
                     :options="fileMenu()"
-                    @select="(key) => onFileMenu(String(key), attachment)"
+                    @select="(key: string | number) => onFileMenu(String(key), attachment)"
                   >
                     <n-button quaternary circle size="tiny">
                       <template #icon><MoreIcon :size="14" /></template>

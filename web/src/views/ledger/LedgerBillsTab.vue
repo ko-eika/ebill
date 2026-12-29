@@ -370,7 +370,7 @@ function confirmDelete(bill: Bill) {
         :show-path="false"
         :default-expand-all="true"
         :placeholder="t('bills.filterCategory')"
-        @update:value="(v) => (categoryFilter = v == null ? null : String(v))"
+        @update:value="(v: string | number | null) => (categoryFilter = v == null ? null : String(v))"
       />
       <n-select
         v-model:value="payerFilter"

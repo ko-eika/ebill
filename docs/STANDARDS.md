@@ -55,13 +55,13 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 
 ### 2.4 数据库
 - SQLite：`journal_mode=WAL`、`foreign_keys=ON`、`busy_timeout`；`rusqlite` + `Arc<Mutex<Connection>>`（本项目存量选择，见 §7 豁免）。
-- 【必须】锁内不做长时间阻塞/CPU 密集操作（ZIP、scrypt、大导入导出放 `spawn_blocking`）；锁中毒用 `unwrap_or_else(|e| e.into_inner())`。
+- 【必须】锁内不做长时间阻塞/CPU 密集操作（ZIP、argon2 / scrypt 哈希、大导入导出放 `spawn_blocking`）；锁中毒用 `unwrap_or_else(|e| e.into_inner())`。
 - 【必须】SQL 参数绑定，不把用户输入拼进 SQL；多步写用事务，失败回滚不留半成品。
-- 【必须】schema 变更必须递增 `user_version` 并写迁移说明；v9 基线已文件化为 `migrations/0001_baseline_v9.sql`（`db.rs` 用 `include_str!` 加载），【待整改】增量迁移器与后续编号迁移文件尚未建立（EB-14），此后只增不改。
+- 【必须】schema 变更必须新增编号迁移文件并递增 `user_version`；v9 基线已文件化为 `migrations/0001_baseline_v9.sql`（`db.rs` 用 `include_str!` 加载）。增量迁移器已建立（EB-14，2026-12-29）：`db.rs` 的 `MIGRATIONS` 列表 + `migrate()` 按 `version` 严格递增顺序应用，每条迁移在单事务内执行 SQL、写 `user_version`、写 `schema_migrations` 记录（`version` / `name` / `checksum` / `applied_at`）；已有库把 `version <= user_version` 的迁移**只补记记录不重跑 SQL**；`< 9` 与 `> 最新` 一律拒绝启动且不写入；已应用迁移的 checksum 与文件不一致只告警。**已发布迁移文件只增不改**，修正只能追加新文件。
 - 【必须】外键声明 `ON DELETE` 行为；删除主记录前按业务顺序清理从属数据（当前欠账：删除账本未清理孤儿 `uploads`，列入计划）。
 
 ### 2.5 认证、会话与授权
-- 密码：存量 scrypt（`scrypt$salt$hash`，与 Node 兼容夹具）保留校验；【待整改】新密码/改密/重置改用 argon2id，旧 scrypt 登录成功后机会式升级。
+- 密码：新密码 / 改密 / 重置一律 `argon2id`（`Argon2::default()` PHC 字符串，校验兼容 `{argon2}` 前缀）；存量 `scrypt$salt$hash`（与 Node 兼容夹具）保留校验，**成功登录后机会式升级**为 argon2id（失败登录不触发，写回带原哈希条件）。
 - 会话：随机 32 字节 token 放 `HttpOnly; SameSite=Lax` Cookie；DB 存 `sha256(token)` + 过期时间 + user_id；登出/停用/改密/重置密码删除旧会话；`COOKIE_SECURE=true` 时加 `Secure`。
 - 授权：系统角色（`admin`/`user`）+ 账本成员权限（`owner`/`admin`/`write`/`read`），服务端强制；非成员访问返回 404 不泄露存在性；最后一名启用管理员不可禁用/降级/删除；用户不能停用/降级/删除自己。
 - 【必须】CSRF：所有非 `GET/HEAD/OPTIONS` 的 `/api/*` 请求校验 `X-CSRF-Token`（值与会话 token 绑定，常量时间比较，失败 403 `CSRF_INVALID`；登录/setup 豁免但受限速保护）；登录/初始化/me/改密响应返回 `csrfToken`，前端 axios 拦截器自动带。已实现（v0.5.0，`src/auth.rs`、`web/src/api/http.ts`）。
@@ -119,7 +119,7 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 - 认证：除公开端点（`/api/health`、`/api/auth/{status,setup,login}`）外全部要求登录；默认拒绝、白名单放行。
 - 会话/Cookie：`HttpOnly` + `SameSite=Lax`（HTTPS 加 `Secure`），显式 `Max-Age`；登出/改密/停用失效。
 - CSRF、登录限速、安全响应头（`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`）、移除 `CorsLayer::permissive()`：均为【必须】，已实现（v0.5.0）并有集成测试覆盖。
-- 密码：scrypt 存量校验，argon2id 为整改目标；比较常量时间；登录错误统一文案不泄露账号存在性。
+- 密码：新哈希 argon2id，存量 scrypt 仅保留校验并在登录成功后升级（已实现，2026-12-29）；比较常量时间；登录错误统一文案不泄露账号存在性。
 - 资源授权：所有权限服务端强制；前端隐藏按钮不是安全边界；`GET /api/uploads/{id}` 校验当前用户可读账本引用/本人上传/管理员，否则 404（已实现 v0.5.0）。
 - 文件：上传大小/类型校验、内容 SHA-256 去重、防路径穿越；私钥/含密钥文件 0600、目录 0700；子进程用参数数组不拼 shell。
 - 浏览器侧：不在 localStorage 存会话/密钥；不放开 CORS。
@@ -142,12 +142,12 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 
 | 项 | 现状 / 决定 | 原因与范围 |
 |---|---|---|
-| 数据库驱动 | 保留 `rusqlite` + `Mutex<Connection>`，不迁 sqlx | 行为与旧 Node 版接近、重活已 `spawn_blocking`；v9 基线已文件化到 `migrations/0001_baseline_v9.sql`，增量迁移器待补 |
+| 数据库驱动 | 保留 `rusqlite` + `Mutex<Connection>`，不迁 sqlx | 行为与旧 Node 版接近、重活已 `spawn_blocking`；v9 基线已文件化到 `migrations/0001_baseline_v9.sql`，自建编号迁移器（`MIGRATIONS` + `schema_migrations`）已建立，不引入 sqlx 迁移宏 |
 | 响应包裹 | 账本等写操作保持 `{ledger}` 等资源包裹，不改裸对象 | 存量前端契约稳定优先 |
 | 版本号同步 | `Cargo.toml` 与 `web/package.json`、`web/package-lock.json` 同号 | 根目录无 `package.json`，前端单工程在 `web/` |
 | 会话实现 | DB 会话（可撤销）而非签名 Cookie | 多用户需要停用/改密即失效 |
 | 错误码大小写 | 统一 UPPER_SNAKE（新接口沿用）；存量若有小写按兼容处理 | 与前端只读 `message` 的约定不冲突 |
-| 密码哈希 | 目前 scrypt；argon2id 渐进升级为待整改项 | 兼容旧 Node 夹具与存量用户 |
+| 密码哈希 | argon2id 新哈希；存量 scrypt 兼容校验并在成功登录后升级（2026-12-29 完成） | 兼容旧 Node 夹具与存量用户 |
 | i18n | 新页面必须接 `t()`，不允许新增硬编码中文 | 已有 zh-CN / en 完整体系 |
 | 主题 | 保留现有 8 组 + 自定义主题与深浅模式，不允许回退硬编码 | 本项目已是前端标杆 |
 

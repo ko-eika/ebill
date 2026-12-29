@@ -177,7 +177,7 @@ function onSaved(ledger: Ledger) {
                 trigger="click"
                 placement="bottom-end"
                 :options="cardMenu(ledger)"
-                @select="(key) => onCardMenu(String(key), ledger)"
+                @select="(key: string | number) => onCardMenu(String(key), ledger)"
               >
                 <n-button quaternary circle size="tiny" text-color="#ffffff">
                   <template #icon><MoreIcon :size="15" /></template>

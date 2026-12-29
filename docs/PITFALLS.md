@@ -12,9 +12,9 @@
 
 ## 数据库与 Rust 后端
 
-- **rusqlite 锁**：连接是 `Arc<Mutex<Connection>>`；不要在持锁期间做 ZIP 解压/压缩、scrypt、文件流等重活（放 `spawn_blocking` 并在锁外完成）；锁中毒用 `unwrap_or_else(|e| e.into_inner())`。
-- **schema v9 无自动迁移**：`db.rs` 通过 `include_str!("../migrations/0001_baseline_v9.sql")` 初始化 v9 基线，`user_version < 9` 直接拒绝启动并提示先用 v0.2.0（Node 版）迁移；改 schema 必须递增 `user_version` 并写增量逻辑/测试，不要改 `0001_baseline_v9.sql` 的语义。
-- **scrypt 兼容**：`scrypt$<salt base64url>$<hash base64url>`（N=16384,r=8,p=1,keylen=64，base64url 无填充）必须保持与 Node 夹具兼容；测试里有固定夹具，别改参数。
+- **rusqlite 锁**：连接是 `Arc<Mutex<Connection>>`；不要在持锁期间做 ZIP 解压/压缩、argon2 / scrypt 校验、文件流等重活（放 `spawn_blocking` 并在锁外完成）；锁中毒用 `unwrap_or_else(|e| e.into_inner())`。
+- **schema 版本与迁移**：`db.rs` 的 `migrate()` 按 `MIGRATIONS` 里的 `version` 递增顺序应用迁移，每条在单事务内执行 SQL + 写 `user_version` + 写 `schema_migrations` 记录，失败整体回滚；全新库（`user_version=0`）应用 v9 基线，已有库对 `version <= user_version` 的迁移**只补记记录、不重跑 SQL**（避免动生产结构）；`user_version < 9` 拒绝启动并提示先用 v0.2.0（Node 版）迁移，`> 最新` 也拒绝启动（防止旧程序打开新库）。改 schema 必须新增 `migrations/NNNN_*.sql` 并在 `MIGRATIONS` 登记递增 `version`，**不要改 `0001_baseline_v9.sql` 的语义**；已应用迁移的 checksum 与文件不一致只会告警，不要依赖它兜底。
+- **密码哈希兼容**：新哈希为 argon2id PHC（`$argon2id$...`，校验兼容 `{argon2}` 前缀）；旧 `scrypt$<salt base64url>$<hash base64url>`（N=16384,r=8,p=1,keylen=64，base64url 无填充）只保留校验，必须继续兼容 Node 夹具（测试里有固定夹具，别改参数）；仅**成功登录**后升为 argon2id，写回用 `WHERE id = ? AND password_hash = ?` 防并发覆盖。
 - **雪花 ID**：十进制字符串（41 位毫秒时间戳自 2020-01-01 + 10 位 `SNOWFLAKE_WORKER_ID` + 12 位序列）；时钟回拨最多等 2 秒；多实例必须不同 worker id；导入 `.ebill` 时所有实体重新分配本系统雪花 ID。
 - **金额**：库内一律「分」整数；最大余数法分摊保证合计精确（`money.rs::allocateCents`）；接口以元传输，前端显示两位小数；不要引入浮点金额运算。
 - **`.ebill` 导入决策**：matched 行必须同时登记 `incoming:<i>` 与 `existing:<id>` 映射；保留/覆盖/删除决策要同步维护实体映射，否则引用会缺失；`replace` 下仅现有记录默认建议 `drop`、`merge` 默认 `keep`；保留的账目若引用被删成员/分类/附件必须拒绝并给明确提示。

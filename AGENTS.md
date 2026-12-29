@@ -63,9 +63,9 @@ cargo clippy --all-targets && cargo fmt --all -- --check
 2. **主题只改 `web/src/theme.ts` 与 `web/src/style.css` 默认变量**。组件只用语义变量（`--eb-primary*`、`--eb-primary-soft-text`、`--eb-primary-ring`、中性色 token），不硬编码颜色、不覆盖 Naive 内部类名；`:deep` 仅用于必要布局微调。
 3. **i18n 全覆盖**：所有用户可见文案写进 `web/src/i18n` 的 zh-CN 与 en 词条，不写裸中文；未适配语言回退中文；持久化键 `eb-locale`。
 4. **配置归属与密钥**：运行时配置只走环境变量 `PORT`、`DATA_DIR`、`COOKIE_SECURE`、`SNOWFLAKE_WORKER_ID`、`BASE_PATH`（默认 `/ebill`）；不在代码、日志、测试、文档中写入真实密钥或用户数据；测试只用假值、临时 `DATA_DIR`。数据库与 `uploads/` 绝不提交。
-5. **认证与授权**：会话 cookie `HttpOnly` + `SameSite=Lax`，令牌只存 SHA-256 摘要；密码 `scrypt` 加盐哈希；所有账本数据接口必须服务端校验账本成员权限（所有者 / 管理 / 读写 / 只读；全局管理员仅管理用户，不自动访问账本数据，除非以成员身份加入）；附件需登录后访问；自我保护规则（不能停用/降级/删除自己，至少保留一名启用管理员，停用或改密使会话失效）。
+5. **认证与授权**：会话 cookie `HttpOnly` + `SameSite=Lax`，令牌只存 SHA-256 摘要；密码默认 `argon2id`（兼容旧 `scrypt` 哈希，成功登录后机会式升级）；所有账本数据接口必须服务端校验账本成员权限（所有者 / 管理 / 读写 / 只读；全局管理员仅管理用户，不自动访问账本数据，除非以成员身份加入）；附件需登录后访问；自我保护规则（不能停用/降级/删除自己，至少保留一名启用管理员，停用或改密使会话失效）。
 6. **错误契约**：接口错误统一错误信封（`docs/STANDARDS.md`），字段级校验错误用约定字段名，前端按同一结构展示；不要自创状态码语义。
-7. **数据库**：SQLite 开启 WAL 与外键；schema 版本记录在 `src/db.rs` 的 `user_version`（当前 v9），基线 SQL 在 `migrations/0001_baseline_v9.sql`；任何结构变更必须递增 `user_version` 并新增编号迁移/增量逻辑，同步更新 `docs/PLAN.md` 数据模型；主键统一雪花 ID（规则见 `docs/ID_SPEC.md`），金额以「分」为整数存储。
+7. **数据库**：SQLite 开启 WAL 与外键；schema 版本记录在 `user_version`（当前 v9），基线 SQL 在 `migrations/0001_baseline_v9.sql`，由 `src/db.rs` 的编号迁移器（`MIGRATIONS` 列表 + `migrate()`）按序应用，已应用记录写入 `schema_migrations` 表（`version` / `name` / `checksum` / `applied_at`）。**已发布的迁移文件只增不改**：任何结构变更必须新增 `migrations/NNNN_*.sql`、在 `MIGRATIONS` 登记严格递增的 `version`、补测试（全新库 + 旧库升级 + 幂等），并同步更新 `docs/PLAN.md` 数据模型；主键统一雪花 ID（规则见 `docs/ID_SPEC.md`），金额以「分」为整数存储。
 8. **`.ebill` 格式**：导出结构变更必须递增 `docs/EBILLE_FORMAT.md` 的 `formatVersion`，保持向后兼容或明确拒绝旧版本。
 9. **不要写死数据库路径、端口与访问前缀**：数据库与端口从 `DATA_DIR` / `PORT` 读取；访问前缀从 `BASE_PATH` / `index.html` 的 `<base href>` 解析（前端 `basePath` + `/api`，后端路由、Cookie Path、附件 URL 都跟随 `BASE_PATH`），不要在代码里再写死 `/ebill`。
 10. **测试与验证闭环**：声称完成前必须实际运行相关检查并给出真实结果；环境缺失导致无法验证时标注「未验证」。Rust 改动保持 `cargo clippy --all-targets` 0 告警、`cargo fmt --check` 通过。
@@ -91,7 +91,7 @@ cargo clippy --all-targets && cargo fmt --all -- --check
 | `web/src/mock/` | 账本类型与分摊 / 权限 / 分类树计算辅助 |
 | `web/scripts/api-parity.mjs` | 108 项 API 一致性回归脚本（`npm run test:parity`） |
 | `build.rs` | 构建期内嵌 `web/dist` |
-| `migrations/` | 编号 SQL 迁移（`0001_baseline_v9.sql` 为 v9 基线） |
+| `migrations/` | 编号 SQL 迁移（`0001_baseline_v9.sql` 为 v9 基线；后续追加 `0002_*.sql` 并在 `src/db.rs` 的 `MIGRATIONS` 登记） |
 | `src/app.rs` | 路由装配：按 `BASE_PATH` 挂载 `/api` 接口与内嵌前端、注入 `<base href>`、根路径保留 `/api/health` |
 | `src/config.rs` | 启动配置：`BASE_PATH` 读取与规范化（默认 `/ebill`，`/` 为根路径） |
 | `src/auth.rs` `users.rs` | 认证、会话、用户管理 |

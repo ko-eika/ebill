@@ -1,10 +1,11 @@
 use std::io::Write;
 
-use eikabill_server::auth::{hash_password, verify_password};
-use eikabill_server::db::open_db;
+use eikabill_server::auth::{hash_password, needs_rehash, verify_password};
+use eikabill_server::db::{latest_schema_version, migrate, open_db, Migration};
 use eikabill_server::ebill::parse_ebill_archive;
 use eikabill_server::snowflake::SnowflakeGen;
 use eikabill_server::util::{allocate_cents, sha256_hex, to_cents};
+use rusqlite::Connection;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -12,18 +13,41 @@ use zip::{CompressionMethod, ZipWriter};
 const NODE_HASH_FIXTURE: &str = "scrypt$8jOTL805AU6Jn3nc_Yfl-Q$CNlXMvZeroH8fttk3KOT51LtIXV65fJYYuo030L4T8ocs9kzCf32jFAYN5b5yrgJeUGKc10OKlbbfQKVj1bb1A";
 
 #[test]
-fn scrypt_verifies_node_hash_fixture() {
+fn legacy_scrypt_fixture_still_verifies() {
     assert!(verify_password("parity-pass-123", NODE_HASH_FIXTURE));
     assert!(!verify_password("wrong-pass", NODE_HASH_FIXTURE));
-    assert!(!verify_password("parity-pass-123", "not-a-hash"));
+    assert!(needs_rehash(NODE_HASH_FIXTURE), "旧 scrypt 哈希应待升级");
 }
 
 #[test]
-fn scrypt_roundtrip() {
+fn new_hashes_are_argon2id() {
     let hash = hash_password("secret-123").expect("hash");
-    assert!(hash.starts_with("scrypt$"));
+    assert!(hash.starts_with("$argon2id$"), "{hash}");
+    assert!(!needs_rehash(&hash));
     assert!(verify_password("secret-123", &hash));
     assert!(!verify_password("secret-124", &hash));
+    // 每次盐不同，同一密码的哈希不应相同
+    let again = hash_password("secret-123").expect("hash");
+    assert_ne!(hash, again);
+    assert!(verify_password("secret-123", &again));
+}
+
+#[test]
+fn argon2_accepts_spring_style_prefix() {
+    let hash = hash_password("secret-123").expect("hash");
+    let prefixed = format!("{{argon2}}{hash}");
+    assert!(verify_password("secret-123", &prefixed));
+    assert!(!verify_password("secret-124", &prefixed));
+    assert!(!needs_rehash(&prefixed));
+}
+
+#[test]
+fn malformed_hashes_are_rejected() {
+    assert!(!verify_password("x", "not-a-hash"));
+    assert!(!verify_password("x", "scrypt$onlysalt"));
+    assert!(!verify_password("x", "$argon2id$broken"));
+    assert!(!verify_password("x", "{argon2}$argon2id$broken"));
+    assert!(needs_rehash("not-a-hash"));
 }
 
 #[test]
@@ -160,4 +184,236 @@ fn db_initializes_v9_schema() {
     // 再次打开已有 v9 库应正常
     let conn2 = open_db(dir.path()).expect("reopen v9 db");
     assert!(conn2.prepare("SELECT id FROM bills LIMIT 1").is_ok());
+}
+
+fn user_version_of(conn: &Connection) -> i64 {
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap()
+}
+
+fn count_of(conn: &Connection, sql: &str) -> i64 {
+    conn.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn db_records_baseline_migration() {
+    assert_eq!(latest_schema_version(), 9);
+    let dir = tempfile::tempdir().unwrap();
+    let conn = open_db(dir.path()).expect("open fresh db");
+    assert_eq!(user_version_of(&conn), 9);
+    let (name, checksum): (String, String) = conn
+        .query_row(
+            "SELECT name, checksum FROM schema_migrations WHERE version = 9",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(name, "0001_baseline_v9");
+    assert_eq!(checksum.len(), 64, "校验和应为 sha256 hex");
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 1);
+}
+
+#[test]
+fn db_reopen_is_idempotent_and_keeps_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let applied_at = {
+        let conn = open_db(dir.path()).unwrap();
+        conn.execute(
+            "INSERT INTO users (id, username, display_name, password_hash, created_at)
+             VALUES ('u1', 'tester', 'Tester', 'x', 1)",
+            [],
+        )
+        .unwrap();
+        conn.query_row(
+            "SELECT applied_at FROM schema_migrations WHERE version = 9",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    let conn = open_db(dir.path()).unwrap();
+    assert_eq!(user_version_of(&conn), 9);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM users"), 1);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 1);
+    let applied_at2: i64 = conn
+        .query_row(
+            "SELECT applied_at FROM schema_migrations WHERE version = 9",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(applied_at, applied_at2, "重开不应重写迁移记录");
+}
+
+#[test]
+fn db_backfills_legacy_v9_without_migration_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("eika-bill.db");
+    let tables_before = {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(include_str!("../migrations/0001_baseline_v9.sql"))
+            .unwrap();
+        conn.pragma_update(None, "user_version", 9).unwrap();
+        conn.execute(
+            "INSERT INTO users (id, username, display_name, password_hash, created_at)
+             VALUES ('legacy', 'legacy-user', 'Legacy', 'x', 1)",
+            [],
+        )
+        .unwrap();
+        count_of(
+            &conn,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
+        )
+    };
+    let conn = open_db(dir.path()).expect("open legacy v9 db");
+    assert_eq!(user_version_of(&conn), 9);
+    let tables_after = count_of(
+        &conn,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
+    );
+    assert_eq!(
+        tables_after,
+        tables_before + 1,
+        "只应新增 schema_migrations"
+    );
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 1);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM users"), 1);
+}
+
+#[test]
+fn db_rejects_older_and_newer_schema_versions() {
+    // 低于基线：拒绝启动且不写入任何内容
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("eika-bill.db");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("CREATE TABLE legacy (id TEXT);")
+            .unwrap();
+        conn.pragma_update(None, "user_version", 5).unwrap();
+    }
+    let err = open_db(dir.path()).unwrap_err();
+    assert!(err.contains('5') && err.contains("v9"), "{err}");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        assert_eq!(
+            count_of(
+                &conn,
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='schema_migrations'"
+            ),
+            0,
+            "被拒绝的库不应被写入"
+        );
+    }
+
+    // 高于当前程序支持：拒绝启动
+    let dir2 = tempfile::tempdir().unwrap();
+    {
+        let conn = Connection::open(dir2.path().join("eika-bill.db")).unwrap();
+        conn.pragma_update(None, "user_version", 99).unwrap();
+    }
+    let err = open_db(dir2.path()).unwrap_err();
+    assert!(err.contains("99") && err.contains("高于"), "{err}");
+}
+
+#[test]
+fn migrate_applies_pending_migrations_in_order() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let migrations = [
+        Migration {
+            version: 9,
+            name: "0001_base",
+            sql: "CREATE TABLE t1 (id TEXT PRIMARY KEY);",
+        },
+        Migration {
+            version: 10,
+            name: "0002_add_t2",
+            sql: "CREATE TABLE t2 (id TEXT PRIMARY KEY);",
+        },
+        Migration {
+            version: 11,
+            name: "0003_add_col",
+            sql: "ALTER TABLE t1 ADD COLUMN note TEXT NOT NULL DEFAULT '';",
+        },
+    ];
+    migrate(&mut conn, &migrations).unwrap();
+    assert_eq!(user_version_of(&conn), 11);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 3);
+    assert_eq!(
+        count_of(&conn, "SELECT COUNT(*) FROM sqlite_master WHERE name='t2'"),
+        1
+    );
+    conn.prepare("SELECT note FROM t1").unwrap();
+    let names: Vec<String> = conn
+        .prepare("SELECT name FROM schema_migrations ORDER BY version")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(names, vec!["0001_base", "0002_add_t2", "0003_add_col"]);
+
+    // 幂等：再次执行不改动版本与记录
+    let before: Vec<i64> = conn
+        .prepare("SELECT applied_at FROM schema_migrations ORDER BY version")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    migrate(&mut conn, &migrations).unwrap();
+    assert_eq!(user_version_of(&conn), 11);
+    let after: Vec<i64> = conn
+        .prepare("SELECT applied_at FROM schema_migrations ORDER BY version")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn migrate_rolls_back_failed_migration() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let migrations = [
+        Migration {
+            version: 9,
+            name: "0001_base",
+            sql: "CREATE TABLE t1 (id TEXT PRIMARY KEY);",
+        },
+        Migration {
+            version: 10,
+            name: "0002_bad",
+            sql: "CREATE TABLE t2 (id TEXT PRIMARY KEY); THIS IS NOT SQL;",
+        },
+    ];
+    let err = migrate(&mut conn, &migrations).unwrap_err();
+    assert!(err.contains("0002_bad"), "{err}");
+    assert_eq!(user_version_of(&conn), 9, "失败迁移不应推进 user_version");
+    assert_eq!(
+        count_of(&conn, "SELECT COUNT(*) FROM sqlite_master WHERE name='t2'"),
+        0,
+        "失败迁移的建表应被回滚"
+    );
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 1);
+}
+
+#[test]
+fn migrate_rejects_non_ascending_versions() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let migrations = [
+        Migration {
+            version: 9,
+            name: "0001_a",
+            sql: "SELECT 1;",
+        },
+        Migration {
+            version: 9,
+            name: "0002_b",
+            sql: "SELECT 1;",
+        },
+    ];
+    let err = migrate(&mut conn, &migrations).unwrap_err();
+    assert!(err.contains("严格递增"), "{err}");
+    assert_eq!(user_version_of(&conn), 0, "校验失败不应写入任何内容");
 }

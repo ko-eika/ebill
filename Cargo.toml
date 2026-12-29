@@ -1,6 +1,6 @@
 [package]
 name = "eikabill-server"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2021"
 description = "EikaBill · 个人账单后端"
 license = "MIT"
@@ -21,6 +21,7 @@ tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "fs", "si
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 zip = "9.10.1"
+argon2 = "0.5"
 
 [profile.release]
 opt-level = "s"

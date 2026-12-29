@@ -14,7 +14,7 @@
 3. 对外开放格式：`.ebill` 标准 ZIP 归档（`manifest.json` + `ledger.json` + `files/<sha256>`），规范见 [EBILLE_FORMAT.md](./EBILLE_FORMAT.md)；导入支持 `new` / `replace` / `merge` 三种模式与逐条决策。
 4. 体验：深浅主题 + 8 组预设/自定义主题色、中英文 i18n、桌面/移动端响应式布局、附件库文件管理式交互、表单 IME 兼容。
 5. 交付：Rust 单二进制（编译期内嵌前端）、SQLite（WAL + 外键）、单容器非 root 运行、CI 门禁（typecheck/build/test）。
-6. 数据兼容：SQLite v9 表结构、scrypt 密码摘要与旧版可登录、`.ebill` v1 往返一致。
+6. 数据兼容：SQLite v9 表结构、旧版 scrypt 密码摘要仍可登录（登录后自动升级为 argon2id）、`.ebill` v1 往返一致。
 
 ### 非目标（当前不做）
 
@@ -29,7 +29,7 @@
 |---|---|
 | 后端 | Rust stable（axum 0.8 + tokio + rusqlite bundled + zip + serde/chrono）；单二进制，前端 `dist` 由 `build.rs` 编译期内嵌 |
 | 数据库 | SQLite（`user_version = 9`，WAL + 外键 + `busy_timeout`），`DATA_DIR/eika-bill.db` + `DATA_DIR/uploads/` |
-| 密码/会话 | 存量 scrypt 校验（Node 兼容夹具）；会话令牌 32 字节随机数，DB 存 SHA-256 摘要；Cookie `HttpOnly; SameSite=Lax`，`COOKIE_SECURE` 控制 `Secure` |
+| 密码/会话 | 新密码 argon2id（PHC）；存量 scrypt 兼容校验（Node 兼容夹具）并在成功登录后升级；会话令牌 32 字节随机数，DB 存 SHA-256 摘要；Cookie `HttpOnly; SameSite=Lax`，`COOKIE_SECURE` 控制 `Secure` |
 | 主键 | 雪花算法十进制字符串（见 [ID_SPEC.md](./ID_SPEC.md)） |
 | 前端 | Vue 3 + Vite + TypeScript + Naive UI + Vue Router + Pinia + vue-i18n（zh-CN / en）+ ECharts 6（按需） |
 | 主题 | `src/theme.ts` 为唯一令牌来源：8 组预设 + 自定义主色 + 深/浅中性色 + `themeOverridesFor()` / `cssVarsFor()` |
@@ -39,7 +39,7 @@
 ### 仓库结构
 
 - **现状（统一布局，2026-12-28 已迁移）**：根目录 Rust crate（`Cargo.toml` / `build.rs` / `src/` / `migrations/` / `tests/`）+ `web/` 前端（含 `web/package.json`、`web/package-lock.json` 与 `web/scripts/api-parity.mjs`）+ 统一 `docs/`，与 FrpCert 一致；根目录无 npm 工程。
-- 迁移细节与验证见 [PROGRESS.md](./PROGRESS.md)；`migrations/0001_baseline_v9.sql` 为 v9 基线，后续增量迁移器与 EB-14 合并推进。
+- 迁移细节与验证见 [PROGRESS.md](./PROGRESS.md)；`migrations/0001_baseline_v9.sql` 为 v9 基线，编号增量迁移器（EB-14）已于 2026-12-29 建立（`src/db.rs` 的 `MIGRATIONS` + `migrate()` + `schema_migrations` 记录表），后续结构变更一律追加 `migrations/NNNN_*.sql`。
 
 ## 3. 总体架构
 
@@ -73,7 +73,7 @@
 
 - 所有实体主键均为雪花十进制字符串（见 [ID_SPEC.md](./ID_SPEC.md)）；金额以「分」整数存储/计算，接口以「元」传输。
 - 迁移历史：`v7` 附件库与内容哈希；`v8` 付款明细/承担明细模型；`v9` 当前结构。`user_version < 9` 的旧库需先用 `v0.2.0`（Node 版）迁移。
-- 数据库连接：`rusqlite` + `Arc<Mutex<Connection>>`；重活（ZIP、scrypt、大导入导出）在 `spawn_blocking` 执行；写操作使用事务。
+- 数据库连接：`rusqlite` + `Arc<Mutex<Connection>>`；重活（ZIP、argon2 / scrypt、大导入导出）在 `spawn_blocking` 执行；写操作使用事务。
 
 ## 5. 接口与契约
 
@@ -89,11 +89,11 @@
 
 ## 6. 安全与隐私基线
 
-- 密码 scrypt（Node 兼容）；会话令牌只存 SHA-256 摘要；Cookie `HttpOnly` + `SameSite=Lax`（HTTPS 时 `COOKIE_SECURE=true` 加 `Secure`）。
+- 密码 argon2id（兼容旧 scrypt，登录成功后升级）；会话令牌只存 SHA-256 摘要；Cookie `HttpOnly` + `SameSite=Lax`（HTTPS 时 `COOKIE_SECURE=true` 加 `Secure`）。
 - 服务端强制权限：全局管理员仅管理用户，不自动访问账本；账本权限由所有者/管理/读写/只读成员决定；前端隐藏按钮不是安全边界。
 - 管理约束：不能停用/降级/删除自己；始终至少保留一名启用的管理员；停用/重置密码后其会话立即失效。
 - 密钥与数据：不提交 `.env`、`data/`、`*.db`、上传文件；`.ebill` 导入校验路径穿越与引用完整性；附件按内容 sha256 去重。
-- 已实现（v0.5.0）：CSRF、登录限速、安全响应头、tracing 请求日志；可配置 `BASE_PATH` 已实现（2026-12-28，提交 `ec8ca2e`）；待办：argon2id 渐进升级、编号增量迁移器。
+- 已实现（v0.5.0）：CSRF、登录限速、安全响应头、tracing 请求日志；可配置 `BASE_PATH` 已实现（2026-12-28，提交 `ec8ca2e`）；编号增量迁移器（EB-14）与 argon2id 渐进升级（EB-13）已于 2026-12-29 在 `preview` 完成。
 
 ## 7. 里程碑与路线图
 
@@ -107,6 +107,7 @@
 | `v0.4.0` | 规范化与交付一致 | 统一仓库布局（根 crate + `web/`、`migrations/`、`tests/`）；统一发布方式（本机交叉编译 `x86_64-unknown-linux-musl` 静态二进制 + `image/Dockerfile` 轻量镜像，部署目录不放源码）；可配置 `BASE_PATH` 子路径部署（默认 `/ebill`，`/` 为根路径）；文档自包含 |
 | `v0.5.0` | 安全基线与工程门禁 | 会话级 CSRF、登录限速、附件授权、安全响应头、移除 permissive CORS、tracing 请求日志；clippy `-D warnings` / fmt 纳入 CI；前端 CSRF 注入、原生标签迁移、类型集中到 `api/types.ts` |
 | `v0.5.1` | 页面回归修复 | 图表模板 ref 解包（`n-el` 组件实例 `$el`）、侧栏品牌按钮叠放样式修复（PATCH，2026-12-29 已发布） |
+| `v0.5.2` | PDF 预览、导出与账本权限修复 | 上传文件读取响应改 `X-Frame-Options: SAMEORIGIN`；导出缺失附件跳过并清理引用、增加导出反馈；全局管理员不再默认访问账本、所有者最高权限、分类与附件敏感操作权限细化；适配 108 项 API 回归（PATCH，2026-12-29 已发布并部署 evo） |
 
 > 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
 
@@ -114,8 +115,8 @@
 
 1. **安全基线（P0）✅**：会话级 CSRF + 前端拦截器 + 测试；移除 permissive CORS；`GET /api/uploads/{id}` 授权校验；登录失败限速（429 + `Retry-After`）；安全响应头；tracing 请求日志。
 2. **工程门禁（P1）✅**：CI 增加 clippy `-D warnings` 与 fmt 检查；集成测试覆盖 CSRF、附件越权、限速、安全头与子路径挂载。
-3. **前端对齐（P1/P2）✅ 部分**：原生标签迁移为 `n-el` / `n-button`、实体类型集中到 `api/types.ts`；大弹窗按需顺手拆分。
-4. **待办**：编号增量迁移器（EB-14）、密码 argon2id 渐进升级、`api-parity` 重跑。
+3. **前端对齐（P1/P2）✅**：原生标签迁移为 `n-el` / `n-button`、实体类型集中到 `api/types.ts`；大弹窗已按需拆分（`BillFormModal.vue` → `BillPaymentsCard` / `BillBearersCard` + 共享 `utils/share.ts`，`ImportLedgerModal.vue` → `ImportPlanWorkspace`，均 ≤700 行，2026-12-29 于 `preview`）。
+4. **待办**：`api-parity` 重跑（编号增量迁移器 EB-14 与密码 argon2id 渐进升级 EB-13 已于 2026-12-29 完成，均在 `preview`）。
 
 > 已并入 `v0.4.0`：统一仓库布局迁移、统一发布方式（交叉编译 + 轻量镜像）、可配置 `BASE_PATH`（运行时 `<base href>` 注入）。
 
