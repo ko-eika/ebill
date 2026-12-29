@@ -49,11 +49,18 @@ pub struct Migration {
 ///
 /// - 第一条必须是 v9 基线（`0001_baseline_v9.sql`）。
 /// - `version` 必须严格递增；每条迁移在独立事务里执行 SQL、写 `user_version`、写迁移记录。
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 9,
-    name: "0001_baseline_v9",
-    sql: include_str!("../migrations/0001_baseline_v9.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 9,
+        name: "0001_baseline_v9",
+        sql: include_str!("../migrations/0001_baseline_v9.sql"),
+    },
+    Migration {
+        version: 10,
+        name: "0002_ai",
+        sql: include_str!("../migrations/0002_ai.sql"),
+    },
+];
 
 /// 基线结构版本：低于该版本的库不做自动升级，直接拒绝启动。
 pub const BASELINE_VERSION: i64 = 9;

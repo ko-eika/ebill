@@ -37,6 +37,18 @@
 - **类型位置**：目前实体/权限/分摊类型大量在 `web/src/mock/ledgers.ts`，`web/src/api/*.ts` 也各有一份；改动接口字段时全局搜引用同步（整改目标是集中 `api/types.ts`）。
 - **大列表**：差异预览全量渲染 DOM，账目上千会卡（已知待改进）；列表类新功能优先分页/虚拟列表。
 - **图片/附件预览**：上传走 base64 JSON（≤10MB），图片用 `NImage`、PDF 内嵌、文本直读、其他走深色预览面板；附件 URL 需登录会话才能打开（新窗口打开依赖 Cookie）。
+- **模板事件回调显式标注类型**：`n-select` / `n-tree-select` 的 `@update:value`、`n-dropdown` / 菜单的 `@select` 回调参数在模板里不标类型会成隐式 any；平时增量缓存命中不报，`vue-tsc -b` 干净重建时报 TS7006。统一写成 `(id: string | number | null) => ...` 或 `(v: string | number | null) => ...`。
+- **干净类型检查先清增量缓存**：`npm run typecheck` 走 `vue-tsc -b`，缓存位于 `web/node_modules/.tmp/tsconfig.*.tsbuildinfo`；改过类型/自动引入或怀疑缓存过期时先 `rm -f web/node_modules/.tmp/tsconfig.*.tsbuildinfo` 再跑，避免“本机通过、干净环境失败”。
+
+## AI 模型与助手（2026-12-29）
+
+- **OpenAI 兼容关闭深度思考用 `reasoning_effort: "none"`**：LM Studio 下的 Qwen3.5 等混合推理模型默认会输出长思考链，`chat_template_kwargs.enable_thinking=false` 在 LM Studio 无效；请求体仅在 `reasoning == false` 时带 `reasoning_effort: "none"`，开启深度思考时不带该字段；模型特有参数走 `extra_body`（JSON 对象，顶层覆盖请求体）。
+- **reqwest 必须 `.no_proxy()`**：本机 LM Studio 监听 `127.0.0.1:1234` 而环境有 `HTTP_PROXY`，不关闭代理会连到代理失败；同时 `reqwest` 用 `rustls-no-provider` 时须先 `rustls::crypto::ring::default_provider().install_default()`（`init_crypto()` 幂等调用），否则首次 HTTPS 请求会 panic。
+- **模型响应不回归结构化**：小参数模型（如 `qwen/qwen3.5-9b`）常不调用 `suggest_bill_draft` 而直接写文字草稿，或输出 Markdown `**` / `#`。系统提示词明确「必须先调用 `suggest_bill_draft` 工具…不要用文字自己写草稿代替工具调用」「纯文本、不要输出 Markdown 标记、列表每行以「- 」开头」；前端 `formatReply` 再做轻量清理兜底。改提示词后用真实模型复测 3 次以上确认稳定返回卡片。
+- **`v-if` + `:show` 弹窗必须 `watch(..., { immediate: true })`**：`BillFormModal` 在助手页以 `v-if="billLedger"` 挂载后 `show` 已经是 `true`，非 immediate 的 watch 不会触发，表单空白；加 immediate 后 `preset` 正确预填。
+- **`n-upload` 包 `n-button` 会撑满整行**：助手输入区需 `.composer-upload { display: inline-flex; width: auto; flex-shrink: 0 }`，发送按钮 `.composer-send { flex-shrink: 0 }`，否则输入框被挤没。
+- **模板编译错误定位**：`<n-el v-else>` 内混用 `<template v-if>` 会报 “Element is missing end tag / Invalid end tag”，而 `vue-tsc` 可能只报一堆 TS6133 未使用变量；怀疑模板问题时用 `node -e` 调 `@vue/compiler-sfc` 的 `parse` / `compileTemplate` 直接定位。`v-else` 分支包内容用 `<template v-else><n-el>…</n-el></template>`。
+- **AI 草稿只返回卡片、不落库**：`suggest_bill_draft` 是只读计算（仍会校验写权限），保存统一走账目创建接口；卡片预填用 `BillFormModal` 的 `preset`，避免在助手页重写整套表单校验。
 
 ## 测试与本机环境
 

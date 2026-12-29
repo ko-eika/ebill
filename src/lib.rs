@@ -1,3 +1,6 @@
+pub mod ai_chat;
+pub mod ai_client;
+pub mod ai_models;
 pub mod app;
 pub mod attachments;
 pub mod auth;

@@ -15,6 +15,22 @@ export interface BearerRow {
   memberId: string
 }
 
+/**
+ * 账目表单预填（AI 草稿卡片等场景）：
+ * 分类可为空（未匹配现有分类时由用户在表单中选择），承担明细按金额给出。
+ */
+export interface BillPreset {
+  title: string
+  amount: number
+  date: string
+  categoryId: string | null
+  payerMemberId: string | null
+  paymentAmount: number
+  paidAt: string | null
+  bearers: Array<{ memberId: string; amount: number }>
+  note: string
+}
+
 export interface PercentRow {
   percent: number | null
 }

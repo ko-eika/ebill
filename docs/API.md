@@ -103,3 +103,27 @@
 - 成员管理、所有权转让、删除账本仅账本所有者；编辑账本信息需读写及以上
 - 非成员访问账本返回 404 `LEDGER_NOT_FOUND`（不暴露账本是否存在）；权限不足返回 403 `FORBIDDEN`
 - 付款明细与承担明细均以「分」校验：各自金额合计必须精确等于账目金额；已选付款人的付款明细必须填写付款日期，承担人不可重复；旧版 `payers` / `bearerIds` / `bearerWeights` 数据在迁移 v8 时按原权重分摊为明细金额
+
+## AI 模型与账单助手（preview）
+
+> 迁移 v10（`migrations/0002_ai.sql`）：`ai_models`（`owner_id` / `name` / `base_url` / `api_key` / `model` / `temperature` / `max_tokens` / `reasoning` / `supports_tools` / `supports_vision` / `extra_body` / `enabled` / `visibility` / `last_test_*`）、`ai_model_shares(model_id, user_id)`、`ai_user_prefs(user_id, default_model_id)`。模型服务为 OpenAI 兼容 `POST {baseUrl}/chat/completions`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/ai/models` | 当前用户可用模型 `{ models, defaultModelId }`（自己的 + 被共享 + 公开） |
+| POST | `/api/ai/models` | 新建模型（`name` / `model` / `baseUrl` / `apiKey?` / `visibility?`（`private\|shared\|public`）/ `sharedUserIds?` / `enabled?` / `temperature?` / `maxTokens?` / `reasoning?` / `supportsTools?` / `supportsVision?` / `extraBody?`）→ 201 `{ model }` |
+| PATCH | `/api/ai/models/:id` | 编辑模型（仅 owner；`apiKey` 留空保留原密钥，`clearApiKey: true` 清空）→ `{ model }` |
+| DELETE | `/api/ai/models/:id` | 删除模型（仅 owner）→ `{ ok: true }` |
+| POST | `/api/ai/models/test` | 连通性探针（可传 `id` 复用已存值，或直接传表单值）→ `{ ok, latencyMs, message, checks: [{ key, ok, ms, message }] }`；带 `id` 时写回 `last_test_*` |
+| GET | `/api/ai/prefs` | 当前用户默认模型 `{ defaultModelId }` |
+| PUT | `/api/ai/prefs` | 设置默认模型 `{ defaultModelId }`（须为可用模型或 `null`） |
+| POST | `/api/ai/chat` | 对话 `{ modelId, ledgerId?, messages: [{ role, content }], image?: { dataUrl } }` → `{ reply, cards, model, usage }` |
+
+规则：
+
+- 可见性与权限：所有登录用户（含管理员）都可创建自己的模型；模型仅 owner 可见可改可删可测；`private` 仅 owner，`shared` 授权给 `sharedUserIds` 只读使用，`public` 所有登录用户可用。全局管理员不因角色自动获得他人模型权限。
+- **密钥只写不读**：响应只返回 `hasApiKey`；`baseUrl`、`extraBody`、`sharedUserIds` 仅 owner 可见；日志与错误信息不回显密钥。`baseUrl` 仅接受 `http`/`https`，不得带用户信息 / 查询串 / 片段。
+- `/api/ai/chat`：需登录；`ledgerId` 非空时须有该账本读权限（否则 404 `LEDGER_NOT_FOUND`）；`messages` ≤ 20 条、单条 ≤ 4000 字符、合计 ≤ 16000 字符、最后一条须为 `user`；`image.dataUrl` 仅 `image/png|jpeg|jpg|webp|gif` 且解码后 ≤ 8MB，模型须开启 `supportsVision`（否则 400 `AI_VISION_UNSUPPORTED`）。
+- 工具循环：模型开启 `supportsTools` 时最多 5 轮（`tools` + `tool_choice: "auto"`，最后一轮不带 `tools` 强制回答）；工具错误以 `{ ok: false, error }` 回传模型。工具：`get_ledger_overview`、`query_bills`、`category_stats`、`member_balances`、`find_duplicates`、`suggest_bill_draft`。
+- 草稿卡片：`suggest_bill_draft` 返回的 `cards[]` 元素为 `{ type: "bill_draft", ledgerId, ledgerName, title, amount, date, categoryId, categoryName, suggestedCategoryName, payerId, payerName, bearers: [{ memberId, name, amount }], note }`；**仅生成卡片、不落库**，前端「确认记账」打开账目表单核对后走 `POST /api/ledgers/:id/bills` 保存；只读成员调用时以工具错误拒绝。
+- 错误码：`AI_MODEL_NOT_FOUND`（404，含非 owner 修改/测试）、`AI_MODEL_DISABLED`（400）、`AI_VISION_UNSUPPORTED`（400）、`AI_UPSTREAM_ERROR`（502，不含密钥）；参数校验 400；未登录 401；写操作另需 `X-CSRF-Token`。

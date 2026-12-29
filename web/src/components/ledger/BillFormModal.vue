@@ -17,12 +17,14 @@ import { getApiErrorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { useLedgerStore, type BillInput } from '@/stores/ledgers'
 import { formatMoney, todayISO } from '@/utils/format'
-import { sumAmountCents, type BearerRow, type PaymentRow } from '@/utils/share'
+import { sumAmountCents, type BearerRow, type BillPreset, type PaymentRow } from '@/utils/share'
 
 const props = defineProps<{
   show: boolean
   ledger: Ledger
   bill: Bill | null
+  /** 新建账目时的预填数据（例如 AI 草稿卡片确认入账） */
+  preset?: BillPreset | null
 }>()
 
 const emit = defineEmits<{
@@ -207,12 +209,57 @@ function hydrateBill(bill: Bill) {
   form.attachments = bill.attachments.map((attachment) => ({ ...attachment }))
 }
 
+function applyPreset(preset: BillPreset) {
+  const memberIds = new Set(props.ledger.members.map((member) => member.id))
+  const me = props.ledger.members.find((m) => m.userId === auth.user?.id)
+  const fallbackId = me?.id ?? props.ledger.members[0]?.id ?? ''
+  const payerId =
+    preset.payerMemberId && memberIds.has(preset.payerMemberId)
+      ? preset.payerMemberId
+      : fallbackId || null
+  const categoryId =
+    preset.categoryId &&
+    props.ledger.categories.some((category) => category.id === preset.categoryId)
+      ? preset.categoryId
+      : null
+  form.title = preset.title
+  form.amount = preset.amount
+  form.date = preset.date
+  form.payments = [
+    {
+      amount: preset.paymentAmount > 0 ? preset.paymentAmount : preset.amount,
+      categoryId,
+      memberId: payerId,
+      paidAt: payerId ? (preset.paidAt ?? nowDateTime()) : null,
+    },
+  ]
+  const bearers = preset.bearers
+    .filter((item) => memberIds.has(item.memberId) && item.amount > 0)
+    .map((item) => ({
+      amount: item.amount,
+      percent:
+        preset.amount > 0
+          ? Math.round((item.amount / preset.amount) * 10000) / 100
+          : null,
+      memberId: item.memberId,
+    }))
+  form.bearers = bearers.length
+    ? bearers
+    : [{ amount: preset.amount, percent: 100, memberId: fallbackId }]
+  form.note = preset.note
+  form.attachments = []
+}
+
 watch(
   () => props.show,
   (show) => {
     if (!show) return
     if (props.bill) {
       hydrateBill(props.bill)
+      return
+    }
+    if (props.preset) {
+      applyPreset(props.preset)
       return
     }
     const me = props.ledger.members.find((m) => m.userId === auth.user?.id)
@@ -238,6 +285,8 @@ watch(
     form.note = ''
     form.attachments = []
   },
+  // 组件可能带着 show=true 挂载（例如带预填草稿打开），挂载时也要初始化表单
+  { immediate: true },
 )
 
 function close() {

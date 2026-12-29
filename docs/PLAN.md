@@ -14,7 +14,8 @@
 3. 对外开放格式：`.ebill` 标准 ZIP 归档（`manifest.json` + `ledger.json` + `files/<sha256>`），规范见 [EBILLE_FORMAT.md](./EBILLE_FORMAT.md)；导入支持 `new` / `replace` / `merge` 三种模式与逐条决策。
 4. 体验：深浅主题 + 8 组预设/自定义主题色、中英文 i18n、桌面/移动端响应式布局、附件库文件管理式交互、表单 IME 兼容。
 5. 交付：Rust 单二进制（编译期内嵌前端）、SQLite（WAL + 外键）、单容器非 root 运行、CI 门禁（typecheck/build/test）。
-6. 数据兼容：SQLite v9 表结构、旧版 scrypt 密码摘要仍可登录（登录后自动升级为 argon2id）、`.ebill` v1 往返一致。
+6. 数据兼容：SQLite v9 基线 + 增量迁移（最新 v10），旧版 scrypt 密码摘要仍可登录（登录后自动升级为 argon2id）、`.ebill` v1 往返一致。
+7. AI 助手（preview）：用户自带 OpenAI 兼容模型（本机 LM Studio 等），模型私有 / 共享给指定用户 / 公开；助手基于账本真实数据回答并生成**账单草稿卡片**，用户核对后确认入账（助手不直接写库），支持小票/截图识图。
 
 ### 非目标（当前不做）
 
@@ -56,7 +57,9 @@
 - 单实例、无外部依赖；所有运行期数据在 `DATA_DIR`（默认 `data`，容器 `/data`），备份该目录即备份应用。
 - 前端产物编译期内嵌进二进制；本地开发由 Vite 把 `/ebill/api` 代理到后端（默认 `BASE_PATH=/ebill`）。
 
-## 4. 数据模型（SQLite v9）
+## 4. 数据模型（SQLite v10）
+
+> 最新 schema 版本 10：`0001_baseline_v9`（v9 基线）+ `0002_ai`（v10：`ai_models`、`ai_model_shares`、`ai_user_prefs`）。
 
 | 表 | 主要列 / 关系 | 说明 |
 |---|---|---|
@@ -70,9 +73,12 @@
 | `uploads` | `id`, `name`, `mime`, `size`, `sha256`, `uploaded_by`, `created_at` | 上传附件元数据；磁盘文件 `DATA_DIR/uploads/<id>` |
 | `ledger_attachments` | `ledger_id`, `upload_id`, `name`, `folder_id?`, … | 账本附件库（内容 sha256 去重、文件夹） |
 | `ledger_attachment_folders` | `id`, `ledger_id`, `name`, … | 附件文件夹 |
+| `ai_models`（v10） | `id`, `owner_id`, `name`, `base_url`, `api_key`, `model`, `temperature`, `max_tokens`, `reasoning`, `supports_tools`, `supports_vision`, `extra_body`, `enabled`, `visibility`（`private`/`shared`/`public`）, `last_test_at/ok/message`, `created_at`, `updated_at` | AI 模型配置；`api_key` 只写不读 |
+| `ai_model_shares`（v10） | `model_id`, `user_id`, `created_at`（PK `(model_id, user_id)`） | `visibility = shared` 时授权的用户 |
+| `ai_user_prefs`（v10） | `user_id` PK, `default_model_id`（`ON DELETE SET NULL`）, `updated_at` | 每个用户的默认助手模型 |
 
 - 所有实体主键均为雪花十进制字符串（见 [ID_SPEC.md](./ID_SPEC.md)）；金额以「分」整数存储/计算，接口以「元」传输。
-- 迁移历史：`v7` 附件库与内容哈希；`v8` 付款明细/承担明细模型；`v9` 当前结构。`user_version < 9` 的旧库需先用 `v0.2.0`（Node 版）迁移。
+- 迁移历史：`v7` 附件库与内容哈希；`v8` 付款明细/承担明细模型；`v9` 基线；`v10` AI 模型 / 共享 / 偏好（2026-12-29，preview）。`user_version < 9` 的旧库需先用 `v0.2.0`（Node 版）迁移。
 - 数据库连接：`rusqlite` + `Arc<Mutex<Connection>>`；重活（ZIP、argon2 / scrypt、大导入导出）在 `spawn_blocking` 执行；写操作使用事务。
 
 ## 5. 接口与契约
@@ -85,6 +91,7 @@
 - `.ebill`：`GET /api/ledgers/{id}/export`、`POST /api/ledgers/import/plan`、`POST /api/ledgers/import`（raw body，100 MB 上限，`X-Ebill-Decisions` 提交逐条决策）。
 - 附件：`POST /api/uploads`（base64 JSON，≤10 MB）、`GET /api/uploads/{id}`、账本附件库接口。
 - 健康检查：`GET /api/health`。
+- AI（preview）：`/api/ai/models`（GET/POST）、`/api/ai/models/test`（POST）、`/api/ai/models/:id`（PATCH/DELETE）、`/api/ai/prefs`（GET/PUT）、`/api/ai/chat`（POST）；密钥只写不读、模型仅 owner 可改可删可测、可见性 `private/shared/public`；详见 [API.md](./API.md)「AI 模型与账单助手」。
 - 安全基线（v0.5.0 已实现）：会话绑定 CSRF（非安全方法校验 `X-CSRF-Token`）、移除 permissive CORS、`GET /api/uploads/{id}` 按上传者/可读账本成员授权（否则 404）、登录失败限速（429 + `Retry-After`）、安全响应头与 tracing 请求日志。见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 6. 安全与隐私基线
@@ -93,7 +100,7 @@
 - 服务端强制权限：全局管理员仅管理用户，不自动访问账本；账本权限由所有者/管理/读写/只读成员决定；前端隐藏按钮不是安全边界。
 - 管理约束：不能停用/降级/删除自己；始终至少保留一名启用的管理员；停用/重置密码后其会话立即失效。
 - 密钥与数据：不提交 `.env`、`data/`、`*.db`、上传文件；`.ebill` 导入校验路径穿越与引用完整性；附件按内容 sha256 去重。
-- 已实现（v0.5.0）：CSRF、登录限速、安全响应头、tracing 请求日志；可配置 `BASE_PATH` 已实现（2026-12-28，提交 `ec8ca2e`）；编号增量迁移器（EB-14）与 argon2id 渐进升级（EB-13）已于 2026-12-29 在 `preview` 完成。
+- 已实现（v0.5.0）：CSRF、登录限速、安全响应头、tracing 请求日志；可配置 `BASE_PATH` 已实现（2026-12-28，提交 `ec8ca2e`）；编号增量迁移器（EB-14）与 argon2id 渐进升级（EB-13）已于 2026-12-29 随 `v0.6.0` 发布并部署 evo。
 
 ## 7. 里程碑与路线图
 
@@ -108,8 +115,10 @@
 | `v0.5.0` | 安全基线与工程门禁 | 会话级 CSRF、登录限速、附件授权、安全响应头、移除 permissive CORS、tracing 请求日志；clippy `-D warnings` / fmt 纳入 CI；前端 CSRF 注入、原生标签迁移、类型集中到 `api/types.ts` |
 | `v0.5.1` | 页面回归修复 | 图表模板 ref 解包（`n-el` 组件实例 `$el`）、侧栏品牌按钮叠放样式修复（PATCH，2026-12-29 已发布） |
 | `v0.5.2` | PDF 预览、导出与账本权限修复 | 上传文件读取响应改 `X-Frame-Options: SAMEORIGIN`；导出缺失附件跳过并清理引用、增加导出反馈；全局管理员不再默认访问账本、所有者最高权限、分类与附件敏感操作权限细化；适配 108 项 API 回归（PATCH，2026-12-29 已发布并部署 evo） |
+| `v0.6.0` | 增量迁移器、argon2id 密码升级与弹窗拆分 | 编号增量迁移器（`MIGRATIONS` + `schema_migrations`，EB-14）；argon2id 密码哈希并支持旧 scrypt 登录后渐升（EB-13）；`BillFormModal` / `ImportLedgerModal` 拆分子组件并补齐模板回调类型注解（MINOR，2026-12-29 已发布并部署 evo） |
+| `v0.7.0` | AI 模型管理与 AI 账单助手 | 模型管理页 `/ai/models`（私有/指定用户/公开可见性、密钥只写不读、连通性探针、默认模型）；账单助手 `/ai/assistant`（工具循环、草稿卡片确认后入账、小票/截图识图、图片压缩）；v10 迁移 `migrations/0002_ai.sql`（`ai_models` / `ai_model_shares` / `ai_user_prefs`）（MINOR，2026-12-29 已发布） |
 
-> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
+> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` → `v0.6.0` → `v0.7.0` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
 
 ### v0.5.0 交付说明（安全基线与工程门禁，2026-12-29 已发布）
 
@@ -120,7 +129,19 @@
 
 > 已并入 `v0.4.0`：统一仓库布局迁移、统一发布方式（交叉编译 + 轻量镜像）、可配置 `BASE_PATH`（运行时 `<base href>` 注入）。
 
-### 后续功能规划（`v0.6.0` 起，按需取用）
+### AI 模型管理与账单助手（`v0.7.0` 已发布）
+
+首期（2026-12-29 随 `v0.7.0` 发布）：
+
+1. **模型管理页面 `/ai/models`**：用户（含管理员）各自添加自己的模型；字段名称、模型 ID、接口地址（OpenAI 兼容 `{baseUrl}/chat/completions`，如本机 LM Studio 的 `/v1` 地址）、API Key（只写不读）、温度、最大 token、深度思考开关、工具 / 视觉能力、`extra_body`、启用开关；可见性「仅自己 / 授权指定用户 / 公开给所有人」；设为默认模型；「测试连接」分项检查（基础对话 + 工具调用）与最近测试结果展示。模型仅 owner 可查看地址 / 修改 / 删除 / 测试。
+2. **AI 助手 `/ai/assistant`**：选择模型与账本（可不限定）对话；快捷提示（本月花费、分类统计、成员余额、重复账目、记一笔）；工具循环（最多 5 轮）：`get_ledger_overview` / `query_bills` / `category_stats` / `member_balances` / `find_duplicates` / `suggest_bill_draft`；金额与统计一律以工具结果为准，不编造。
+3. **草稿记账**：模型调用 `suggest_bill_draft` 返回结构化草稿卡片（标题、金额、日期、分类、付款人、承担明细、备注），助手**不直接写库**；用户点「确认记账」打开标准 `BillFormModal`（预填）核对后保存入账，卡片标记「已记账」；可「忽略」。账本只读成员调用草稿工具会被拒绝。
+4. **小票 / 截图识别**：支持 `supportsVision` 的模型在对话中附带一张图片（前端压缩，≤8MB），识别后直接生成草稿卡片走同一确认流程。
+5. **验证**：`tests/ai.rs` 4 项集成测试（mock 上游）+ 本机 LM Studio `qwen/qwen3.5-9b` 实测（探针 8.9s、问账 14.0s、草稿 13.1s、小票识图 18.3s，浏览器端到端确认入账）。
+
+后续可做（不阻塞首期）：多轮上下文持久化到账本；对话历史保存与检索；批量草稿确认；分类/成员记忆纠偏；更多工具（预算、趋势、导出报告）；流式输出；工具调用失败重试；`api-parity` 增补 AI 断言；云端模型服务实测；移动端助手体验打磨。
+
+### 后续功能规划（`v0.8.0` 起，按需取用）
 
 | 优先级 | 功能 | 说明 / 验收 |
 |---|---|---|

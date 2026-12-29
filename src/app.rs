@@ -9,6 +9,8 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde_json::json;
 
+use crate::ai_chat;
+use crate::ai_models;
 use crate::attachments;
 use crate::auth;
 use crate::ebill;
@@ -248,6 +250,20 @@ fn api_router(state: AppState) -> Router<AppState> {
         )
         .route("/uploads", post(attachments::legacy_upload))
         .route("/uploads/{id}", get(attachments::get_upload))
+        .route(
+            "/ai/models",
+            get(ai_models::list_models).post(ai_models::create_model),
+        )
+        .route("/ai/models/test", post(ai_models::test_model))
+        .route(
+            "/ai/models/{id}",
+            patch(ai_models::update_model).delete(ai_models::delete_model),
+        )
+        .route(
+            "/ai/prefs",
+            get(ai_models::get_prefs).put(ai_models::update_prefs),
+        )
+        .route("/ai/chat", post(ai_chat::chat))
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(state, auth::attach_user))

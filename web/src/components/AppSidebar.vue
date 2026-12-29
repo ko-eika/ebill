@@ -18,10 +18,12 @@ import {
   BookIcon,
   CaretDownIcon,
   ChevronLeftIcon,
+  CpuIcon,
   GlobeIcon,
   LogOutIcon,
   MoonIcon,
   PaletteIcon,
+  SparklesIcon,
   UsersIcon,
 } from './icons'
 
@@ -97,13 +99,22 @@ const roleLabel = computed(() =>
   auth.isAdmin ? t('layout.roleAdmin') : t('layout.roleUser'),
 )
 
-const activeKey = computed(() =>
-  route.path.startsWith('/users') ? 'users' : 'ledgers',
-)
+const activeKey = computed(() => {
+  if (route.path.startsWith('/users')) return 'users'
+  if (route.path.startsWith('/ai/models')) return 'ai-models'
+  if (route.path.startsWith('/ai')) return 'assistant'
+  return 'ledgers'
+})
 
 const menuOptions = computed<MenuOption[]>(() => {
   const options: MenuOption[] = [
     { key: 'ledgers', label: t('nav.ledgers'), icon: () => h(BookIcon) },
+    {
+      key: 'assistant',
+      label: t('nav.assistant'),
+      icon: () => h(SparklesIcon),
+    },
+    { key: 'ai-models', label: t('nav.aiModels'), icon: () => h(CpuIcon) },
   ]
   if (auth.isAdmin) {
     options.push({ type: 'divider', key: 'divider-users' })
@@ -119,6 +130,10 @@ const menuOptions = computed<MenuOption[]>(() => {
 function onMenuSelect(key: string | number) {
   if (key === 'users') {
     void router.push('/users')
+  } else if (key === 'assistant') {
+    void router.push('/ai/assistant')
+  } else if (key === 'ai-models') {
+    void router.push('/ai/models')
   } else if (key === 'ledgers') {
     void router.push('/')
   }

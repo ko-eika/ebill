@@ -165,13 +165,14 @@ fn ebill_parse_valid_and_corrupt() {
 }
 
 #[test]
-fn db_initializes_v9_schema() {
+fn db_initializes_latest_schema() {
     let dir = tempfile::tempdir().unwrap();
     let conn = open_db(dir.path()).expect("open fresh db");
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, latest_schema_version());
+    assert_eq!(version, 10);
     let count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
@@ -179,10 +180,22 @@ fn db_initializes_v9_schema() {
             |r| r.get(0),
         )
         .unwrap();
-    assert!(count >= 10);
+    assert!(count >= 13);
+    for table in ["ai_models", "ai_model_shares", "ai_user_prefs"] {
+        assert_eq!(
+            count_of(
+                &conn,
+                &format!(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='{table}'"
+                )
+            ),
+            1,
+            "应创建 {table}"
+        );
+    }
     drop(conn);
-    // 再次打开已有 v9 库应正常
-    let conn2 = open_db(dir.path()).expect("reopen v9 db");
+    // 再次打开已是最新版本的库应正常
+    let conn2 = open_db(dir.path()).expect("reopen latest db");
     assert!(conn2.prepare("SELECT id FROM bills LIMIT 1").is_ok());
 }
 
@@ -197,10 +210,10 @@ fn count_of(conn: &Connection, sql: &str) -> i64 {
 
 #[test]
 fn db_records_baseline_migration() {
-    assert_eq!(latest_schema_version(), 9);
+    assert_eq!(latest_schema_version(), 10);
     let dir = tempfile::tempdir().unwrap();
     let conn = open_db(dir.path()).expect("open fresh db");
-    assert_eq!(user_version_of(&conn), 9);
+    assert_eq!(user_version_of(&conn), 10);
     let (name, checksum): (String, String) = conn
         .query_row(
             "SELECT name, checksum FROM schema_migrations WHERE version = 9",
@@ -210,7 +223,16 @@ fn db_records_baseline_migration() {
         .unwrap();
     assert_eq!(name, "0001_baseline_v9");
     assert_eq!(checksum.len(), 64, "校验和应为 sha256 hex");
-    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 1);
+    let (name10, checksum10): (String, String) = conn
+        .query_row(
+            "SELECT name, checksum FROM schema_migrations WHERE version = 10",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(name10, "0002_ai");
+    assert_eq!(checksum10.len(), 64);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 2);
 }
 
 #[test]
@@ -232,9 +254,9 @@ fn db_reopen_is_idempotent_and_keeps_data() {
         .unwrap()
     };
     let conn = open_db(dir.path()).unwrap();
-    assert_eq!(user_version_of(&conn), 9);
+    assert_eq!(user_version_of(&conn), 10);
     assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM users"), 1);
-    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 1);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 2);
     let applied_at2: i64 = conn
         .query_row(
             "SELECT applied_at FROM schema_migrations WHERE version = 9",
@@ -266,17 +288,25 @@ fn db_backfills_legacy_v9_without_migration_table() {
         )
     };
     let conn = open_db(dir.path()).expect("open legacy v9 db");
-    assert_eq!(user_version_of(&conn), 9);
+    assert_eq!(user_version_of(&conn), 10, "旧 v9 库应升级到最新版本");
     let tables_after = count_of(
         &conn,
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
     );
     assert_eq!(
         tables_after,
-        tables_before + 1,
-        "只应新增 schema_migrations"
+        tables_before + 4,
+        "应新增 schema_migrations 与 AI 三张表"
     );
-    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 1);
+    assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM schema_migrations"), 2);
+    assert_eq!(
+        count_of(
+            &conn,
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 9 AND name = '0001_baseline_v9'"
+        ),
+        1,
+        "基线迁移应被补记"
+    );
     assert_eq!(count_of(&conn, "SELECT COUNT(*) FROM users"), 1);
 }
 

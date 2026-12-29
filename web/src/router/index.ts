@@ -53,6 +53,22 @@ const router = createRouter({
           ],
         },
         {
+          path: 'ai',
+          redirect: '/ai/assistant',
+        },
+        {
+          path: 'ai/assistant',
+          name: 'ai-assistant',
+          component: () => import('@/views/AiAssistantView.vue'),
+          meta: { title: 'title.aiAssistant' },
+        },
+        {
+          path: 'ai/models',
+          name: 'ai-models',
+          component: () => import('@/views/AiModelsView.vue'),
+          meta: { title: 'title.aiModels' },
+        },
+        {
           path: 'users',
           name: 'users',
           component: () => import('@/views/UsersView.vue'),

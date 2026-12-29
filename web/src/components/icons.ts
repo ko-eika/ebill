@@ -162,3 +162,43 @@ export const UploadIcon = icon([
   'M12 19V5',
   'M5 12l7-7 7 7',
 ])
+
+/** AI 助手：闪烁星芒 */
+export const SparklesIcon = icon([
+  'M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z',
+  'M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z',
+  'M5 15l.7 1.6L7.3 17.3l-1.6.7L5 19.6l-.7-1.6L2.7 17.3l1.6-.7z',
+])
+
+/** 模型管理：芯片 */
+export const CpuIcon = icon([
+  'M6 6h12v12H6z',
+  'M9 9h6v6H9z',
+  'M9 2v3',
+  'M15 2v3',
+  'M9 19v3',
+  'M15 19v3',
+  'M2 9h3',
+  'M2 15h3',
+  'M19 9h3',
+  'M19 15h3',
+])
+
+/** 发送：纸飞机 */
+export const SendIcon = icon([
+  'M22 2 11 13',
+  'M22 2l-7 20-4-9-9-4z',
+])
+
+/** 图片 */
+export const ImageIcon = icon([
+  'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  'M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
+  'M21 15l-5-5L5 21',
+])
+
+/** 刷新 / 新对话 */
+export const RefreshIcon = icon([
+  'M21 12a9 9 0 1 1-2.64-6.36',
+  'M21 3v6h-6',
+])

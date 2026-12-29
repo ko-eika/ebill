@@ -1,6 +1,6 @@
 [package]
 name = "eikabill-server"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "EikaBill · 个人账单后端"
 license = "MIT"
@@ -22,6 +22,9 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 zip = "9.10.1"
 argon2 = "0.5"
+# AI 助手：OpenAI 兼容客户端。rustls-no-provider 需配合 ring（awc-lc-rs 需要 cmake）
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [profile.release]
 opt-level = "s"
