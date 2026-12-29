@@ -1,6 +1,6 @@
 # EikaBill 部署手册
 
-> 更新：2026-12-30（`v0.7.2`：AI 模型配置重构为供应商 + 模型列表，复用 schema v11；从 `v0.7.1`（schema v10）升级时启动自动应用 `0003_ai_providers`，部署前先停容器备份 `DATA_DIR`）。2026-12-29（端口重新分配：默认与生产端口由 `3000` 调整为 `8101`，同机 FrpCert 面板为 `8100`，两者连续且 frpcert < ebill；容器内监听、宿主机映射、前端开发代理与 FrpCert 反代上游同步）。2026-12-28（统一发布方式：本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像，与 FrpCert 一致；部署目录不放源码；标准多阶段 `Dockerfile` 保留为备选；支持 `BASE_PATH` 子路径部署）。当前生产环境：**evo**（`192.168.1.8`），直连面板 `http://192.168.1.8:8101/ebill/`，经 FrpCert 反向代理的公网地址 `https://app.koeika.cn/ebill/`（反代只暴露 `/ebill/` 前缀，默认 `BASE_PATH=/ebill`）。适用范围：自托管单实例部署。
+> 更新：2026-12-30（`v0.7.2`：AI 模型配置重构为供应商 + 模型列表，复用 schema v11；从 `v0.7.1`（schema v10）升级时启动自动应用 `0003_ai_providers`，部署前先停容器备份 `DATA_DIR`；已按本流程部署 evo 成功——备份 `data.bak-20261230-v072`，v10→v11 迁移完成，旧模型保留 ID 并合并为供应商）。2026-12-29（端口重新分配：默认与生产端口由 `3000` 调整为 `8101`，同机 FrpCert 面板为 `8100`，两者连续且 frpcert < ebill；容器内监听、宿主机映射、前端开发代理与 FrpCert 反代上游同步）。2026-12-28（统一发布方式：本机交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像，与 FrpCert 一致；部署目录不放源码；标准多阶段 `Dockerfile` 保留为备选；支持 `BASE_PATH` 子路径部署）。当前生产环境：**evo**（`192.168.1.8`），直连面板 `http://192.168.1.8:8101/ebill/`，经 FrpCert 反向代理的公网地址 `https://app.koeika.cn/ebill/`（反代只暴露 `/ebill/` 前缀，默认 `BASE_PATH=/ebill`）。适用范围：自托管单实例部署。
 > 契约与路线见 [PLAN.md](./PLAN.md)；当前状态见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 1. 产物说明
