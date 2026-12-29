@@ -18,7 +18,7 @@
 Cargo.toml  Cargo.lock  build.rs  src/  migrations/  tests/   # Rust 后端（单二进制 eikabill-server）
 web/                                                         # 前端（Vue 3 + Vite + Naive UI）
 web/src/{api,stores,router,layouts,views,components,i18n,utils,mock,...}
-web/scripts/api-parity.mjs                                   # 106 项 API 对照回归脚本
+web/scripts/api-parity.mjs                                   # 108 项 API 对照回归脚本
 docs/{PLAN,PROGRESS,DEPLOY,STANDARDS,PITFALLS,DESIGN,API}.md  docs/ID_SPEC.md  docs/EBILLE_FORMAT.md  docs/archive/
 README.md  AGENTS.md  CONTRIBUTING.md
 Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.toml  .github/workflows/ci.yml
@@ -30,7 +30,7 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 
 ### 1.3 构建顺序
 - 【必须】前端先构建：`cd web && npm run build` 产出 `web/dist`，再由根 `build.rs` 在 Rust 编译期内嵌；前端未构建时 `cargo build` 会把它内嵌为旧版本或构建失败。改前端后必须重新构建前端再重编 Rust。
-- 【必须】脚本语义：前端脚本在 `web/package.json`（`typecheck` = `vue-tsc -b`、`build` = 类型检查 + Vite 构建、`test:parity` = 106 项接口回归，需隔离数据副本）；后端在仓库根执行 `cargo build --release --locked`、`cargo test --release --locked --all-targets`、`cargo clippy --all-targets`、`cargo fmt --all -- --check`。
+- 【必须】脚本语义：前端脚本在 `web/package.json`（`typecheck` = `vue-tsc -b`、`build` = 类型检查 + Vite 构建、`test:parity` = 108 项接口回归，需隔离数据副本）；后端在仓库根执行 `cargo build --release --locked`、`cargo test --release --locked --all-targets`、`cargo clippy --all-targets`、`cargo fmt --all -- --check`。
 - 包管理镜像：Cargo 用 `.cargo/config.toml`（rsproxy）；npm 可用 `--registry=https://registry.npmmirror.com`；不依赖个人全局配置。
 
 ## 2. 后端规范（Rust + axum + SQLite）

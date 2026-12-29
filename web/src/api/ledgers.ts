@@ -159,6 +159,7 @@ export interface EbillImportOptions {
 export async function exportLedger(ledgerId: string, ledgerName: string): Promise<void> {
   const { data } = await http.get<Blob>(`/ledgers/${ledgerId}/export`, {
     responseType: 'blob',
+    timeout: 120_000,
   })
   const url = URL.createObjectURL(data)
   const a = document.createElement('a')
@@ -167,7 +168,7 @@ export async function exportLedger(ledgerId: string, ledgerName: string): Promis
   document.body.appendChild(a)
   a.click()
   a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
 function encodeDecisions(decisions?: ImportDecisions): string | undefined {

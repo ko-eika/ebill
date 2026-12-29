@@ -143,7 +143,7 @@ DATA_DIR=./data PORT=8101 ./target/release/eikabill-server
 - 接口回归脚本（需隔离数据副本，切勿指向真实库）：
 
 ```bash
-cd web && TEST_DB=<隔离副本>/eika-bill.db BASE=http://127.0.0.1:8101 npm run test:parity   # 106 项断言
+cd web && TEST_DB=<隔离副本>/eika-bill.db BASE=http://127.0.0.1:8101 npm run test:parity   # 108 项断言
 # 脚本默认按 BASE_PATH=/ebill 访问 /ebill/api；若服务以 BASE_PATH=/ 启动，追加 BASE_PATH=/ 环境变量
 ```
 

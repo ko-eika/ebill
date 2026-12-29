@@ -223,25 +223,25 @@ export function allocateCents(
 // ---------- 权限 ----------
 
 export interface LedgerPermissions {
-  /** 是否为账本所有者（所有权） */
+  /** 是否为账本所有者（账本内最高权限） */
   isOwner: boolean
-  /** 是否为系统管理员（拥有全部权限，可修正所有者等） */
-  isSystemAdmin: boolean
   /** 账目、转账记录的增删改 */
   canWrite: boolean
-  /** 分类的增删改（所有者、系统管理员或「管理」权限） */
+  /** 分类的增删改（所有者或账本内「管理」权限） */
   canManageCategories: boolean
-  /** 成员管理与添加成员（所有者或系统管理员） */
+  /** 附件库的增删改 / 上传 / 文件夹管理（所有者或账本内「管理」权限） */
+  canManageAttachments: boolean
+  /** 成员管理与添加成员（仅账本所有者） */
   canManageMembers: boolean
-  /** 转让所有权（所有者或系统管理员） */
+  /** 转让所有权（仅账本所有者） */
   canTransferOwnership: boolean
 }
 
 const NO_PERMISSIONS: LedgerPermissions = {
   isOwner: false,
-  isSystemAdmin: false,
   canWrite: false,
   canManageCategories: false,
+  canManageAttachments: false,
   canManageMembers: false,
   canTransferOwnership: false,
 }
@@ -249,37 +249,25 @@ const NO_PERMISSIONS: LedgerPermissions = {
 export function permissionsFor(
   ledger: Ledger | undefined,
   userId: string | undefined,
-  isSystemAdmin = false,
 ): LedgerPermissions {
+  // 账本权限只取决于成员的绑定与成员权限；全局管理员角色不自动获得账本权限。
   const member = ledger ? memberByUserId(ledger, userId) : undefined
-  const isOwner = member?.role === 'owner'
-  // 系统管理员拥有全部权限（可修正所有者等操作）
-  if (isSystemAdmin) {
-    return {
-      isOwner,
-      isSystemAdmin: true,
-      canWrite: true,
-      canManageCategories: true,
-      canManageMembers: true,
-      canTransferOwnership: true,
-    }
-  }
   if (!member) return NO_PERMISSIONS
-  if (isOwner) {
+  if (member.role === 'owner') {
     return {
       isOwner: true,
-      isSystemAdmin: false,
       canWrite: true,
       canManageCategories: true,
+      canManageAttachments: true,
       canManageMembers: true,
       canTransferOwnership: true,
     }
   }
   return {
     isOwner: false,
-    isSystemAdmin: false,
     canWrite: member.permission === 'write' || member.permission === 'admin',
     canManageCategories: member.permission === 'admin',
+    canManageAttachments: member.permission === 'admin',
     canManageMembers: false,
     canTransferOwnership: false,
   }

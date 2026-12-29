@@ -17,6 +17,7 @@ import { MinusIcon, PlusIcon } from '@/components/icons'
 import {
   memberOf,
   nowDateTime,
+  permissionsFor,
   type Bill,
   type BillAttachment,
   type Ledger,
@@ -70,6 +71,12 @@ const form = reactive({
   attachments: [] as BillAttachment[],
 })
 
+const canUploadAttachments = computed(
+  () => permissionsFor(props.ledger, auth.user?.id).canWrite,
+)
+const canManageAttachments = computed(() =>
+  permissionsFor(props.ledger, auth.user?.id).canManageAttachments,
+)
 const isEdit = computed(() => props.bill !== null)
 const title = computed(() =>
   isEdit.value ? t('bills.editTitle') : t('bills.createTitle'),
@@ -982,7 +989,7 @@ async function handleSubmit() {
       </n-form-item>
 
       <n-form-item :label="t('bills.attachments')">
-        <AttachmentField v-model="form.attachments" :ledger-id="ledger.id" @uploading="uploading = $event" />
+        <AttachmentField v-model="form.attachments" :ledger-id="ledger.id" :can-upload="canUploadAttachments" :can-manage-attachments="canManageAttachments" @uploading="uploading = $event" />
       </n-form-item>
     </n-form>
 

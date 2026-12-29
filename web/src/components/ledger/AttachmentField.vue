@@ -10,6 +10,8 @@ import { formatBytes } from '@/utils/format'
 const props = defineProps<{
   ledgerId: string
   modelValue: BillAttachment[]
+  canUpload: boolean
+  canManageAttachments: boolean
 }>()
 
 const emit = defineEmits<{
@@ -134,6 +136,8 @@ function openPreview(attachment: BillAttachment) {
       v-model:show="pickerVisible"
       :ledger-id="ledgerId"
       :selected-ids="localValue.map((item) => item.id)"
+      :can-upload="canUpload"
+      :can-manage-attachments="canManageAttachments"
       @uploading="emit('uploading', $event)"
       @confirm="appendAttachments"
     />

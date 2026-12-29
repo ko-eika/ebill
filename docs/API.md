@@ -68,10 +68,10 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/ledgers` | 当前用户可访问的账本列表（绑定成员的账本；系统管理员为全部账本） |
+| GET | `/api/ledgers` | 当前用户可访问的账本列表（仅返回绑定为成员的账本；全局管理员同样不例外） |
 | POST | `/api/ledgers` | 新建账本（`name` / `description?` / `color?` / `defaultCategories?`），创建者自动成为所有者并生成默认分类（餐饮 / 交通 / 购物 / 其他，可由前端按界面语言传入） |
 | PATCH | `/api/ledgers/:id` | 编辑账本名称 / 说明 / 标识色（需读写及以上权限） |
-| DELETE | `/api/ledgers/:id` | 删除账本及其全部数据（所有者或系统管理员） |
+| DELETE | `/api/ledgers/:id` | 删除账本及其全部数据（仅账本所有者） |
 | POST | `/api/ledgers/:id/members` | 添加成员（`name?` / `userId?` / `permission?`），可以仅名称或绑定系统用户；重复绑定返回 409 |
 | PATCH | `/api/ledgers/:id/members/:memberId` | 编辑成员（改名 / 绑定或解绑用户 / 调整权限；所有者仅允许改名） |
 | DELETE | `/api/ledgers/:id/members/:memberId` | 移除成员（非所有者）；同时移除其转账记录、从承担明细中剔除并重新分摊（无承担人时回退为所有者）、其付款明细置为未付款（付款人清空） |
@@ -86,20 +86,20 @@
 | PATCH | `/api/ledgers/:id/settlements/:settlementId` | 编辑转账记录 |
 | DELETE | `/api/ledgers/:id/settlements/:settlementId` | 删除转账记录 |
 | POST | `/api/uploads` | 上传附件（JSON：`{ name, type, data }`，`data` 为 base64 或 dataURL，单文件 ≤ 10MB）→ `{ attachment }` |
-| GET | `/api/uploads/:id` | 读取附件文件（需登录；账目 / 转账的附件以该 URL 展示） |
+| GET | `/api/uploads/:id` | 读取附件文件（需登录；上传者本人或可读账本成员可访问，否则 404；账目 / 转账的附件以该 URL 展示） |
 | GET | `/api/ledgers/:id/attachments` | 账本附件库：`{ folders, attachments }`（含文件夹、大小、引用次数等） |
-| POST | `/api/ledgers/:id/attachments` | 向账本上传附件（base64 JSON，可带 `folderId`）；同账本按内容 `sha256` 去重，重复时返回已有附件（`duplicate: true`） |
-| PATCH | `/api/ledgers/:id/attachments/:attachmentId` | 重命名附件 / 移动到文件夹（`name?` / `folderId?`） |
-| DELETE | `/api/ledgers/:id/attachments/:attachmentId` | 删除附件：同时从引用它的账目 / 转账记录中移除，并在无其他引用时清理磁盘文件 |
-| POST | `/api/ledgers/:id/attachment-folders` | 新建附件文件夹 |
-| PATCH | `/api/ledgers/:id/attachment-folders/:folderId` | 重命名附件文件夹 |
-| DELETE | `/api/ledgers/:id/attachment-folders/:folderId` | 删除附件文件夹（文件夹内附件移回根目录） |
+| POST | `/api/ledgers/:id/attachments` | 向账本上传附件（base64 JSON，可带 `folderId`）；需读写及以上权限；同账本按内容 `sha256` 去重，重复时返回已有附件（`duplicate: true`） |
+| PATCH | `/api/ledgers/:id/attachments/:attachmentId` | 重命名附件 / 移动到文件夹（`name?` / `folderId?`）；需所有者或账本内「管理」权限 |
+| DELETE | `/api/ledgers/:id/attachments/:attachmentId` | 删除附件：同时从引用它的账目 / 转账记录中移除，并在无其他引用时清理磁盘文件；需所有者或账本内「管理」权限 |
+| POST | `/api/ledgers/:id/attachment-folders` | 新建附件文件夹；需所有者或账本内「管理」权限 |
+| PATCH | `/api/ledgers/:id/attachment-folders/:folderId` | 重命名附件文件夹；需所有者或账本内「管理」权限 |
+| DELETE | `/api/ledgers/:id/attachment-folders/:folderId` | 删除附件文件夹（文件夹内附件移回根目录）；需所有者或账本内「管理」权限 |
 
 **服务端权限规则**（与前端 `permissionsFor` 一致）：
 
-- 系统管理员（`users.role = 'admin'`）：全部权限，可访问全部账本
-- 所有者（成员 `role = 'owner'`）：全部权限，可管理成员 / 转让所有权 / 删除账本
-- 成员权限 `read`：仅查看；`write`：可管理账目与转账记录；`admin`：额外可管理分类
-- 成员管理与所有权转让仅所有者或系统管理员；编辑账本信息需读写及以上
+- 全局管理员（`users.role = 'admin'`）：仅负责账号 / 用户管理，不自动拥有任何账本数据的查看或管理权限；只有被账本所有者绑定为成员后才按成员权限访问
+- 所有者（成员 `role = 'owner'`）：账本内最高权限，查看 / 管理账目与转账 / 管理分类 / 管理成员 / 转让所有权 / 删除账本
+- 成员权限 `read`：仅查看；`write`：可管理账目与转账记录、可上传附件并可关联账本已有或本人上传的附件，但不能重命名 / 移动 / 删除附件或管理附件文件夹；`admin`（管理）：额外可管理分类与附件（重命名 / 移动 / 删除 / 附件文件夹管理）
+- 成员管理、所有权转让、删除账本仅账本所有者；编辑账本信息需读写及以上
 - 非成员访问账本返回 404 `LEDGER_NOT_FOUND`（不暴露账本是否存在）；权限不足返回 403 `FORBIDDEN`
 - 付款明细与承担明细均以「分」校验：各自金额合计必须精确等于账目金额；已选付款人的付款明细必须填写付款日期，承担人不可重复；旧版 `payers` / `bearerIds` / `bearerWeights` 数据在迁移 v8 时按原权重分摊为明细金额

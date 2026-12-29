@@ -34,14 +34,13 @@ const myMember = computed(() =>
 )
 
 const permissions = computed(() =>
-  permissionsFor(ledger.value, auth.user?.id, auth.isAdmin),
+  permissionsFor(ledger.value, auth.user?.id),
 )
 
-/** 角色/权限标签：所有者不显示；系统管理员显示「系统管理员」；其他绑定成员显示其权限 */
+/** 角色/权限标签：所有者不显示；其他绑定成员显示其账本权限 */
 const myPermissionLabel = computed(() => {
   const p = permissions.value
   if (p.isOwner) return ''
-  if (p.isSystemAdmin) return t('members.systemAdminTag')
   const member = myMember.value
   if (!member) return ''
   if (member.permission === 'read') return t('members.permRead')

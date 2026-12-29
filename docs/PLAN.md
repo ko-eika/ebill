@@ -9,7 +9,7 @@
 
 ### 目标
 
-1. 账号与权限：首个账号为管理员（`admin`），其余为普通用户（`user`）；账本内角色为所有者 / 管理 / 读写 / 只读；系统管理员可访问全部账本。
+1. 账号与权限：首个账号为管理员（`admin`），其余为普通用户（`user`）；全局管理员仅负责用户管理，不自动拥有账本数据权限；账本内角色为所有者 / 管理 / 读写 / 只读，所有者拥有账本最高权限。
 2. 账本核心：账本、成员（可绑定或仅本地）、多级分类（颜色 + 图标）、账目（多条付款明细 + 多条承担明细）、结算（统计、方案、一键结算、转账记录）、附件库（内容去重、文件夹、预览/下载）。
 3. 对外开放格式：`.ebill` 标准 ZIP 归档（`manifest.json` + `ledger.json` + `files/<sha256>`），规范见 [EBILLE_FORMAT.md](./EBILLE_FORMAT.md)；导入支持 `new` / `replace` / `merge` 三种模式与逐条决策。
 4. 体验：深浅主题 + 8 组预设/自定义主题色、中英文 i18n、桌面/移动端响应式布局、附件库文件管理式交互、表单 IME 兼容。
@@ -85,12 +85,12 @@
 - `.ebill`：`GET /api/ledgers/{id}/export`、`POST /api/ledgers/import/plan`、`POST /api/ledgers/import`（raw body，100 MB 上限，`X-Ebill-Decisions` 提交逐条决策）。
 - 附件：`POST /api/uploads`（base64 JSON，≤10 MB）、`GET /api/uploads/{id}`、账本附件库接口。
 - 健康检查：`GET /api/health`。
-- 安全基线（v0.5.0 已实现）：会话绑定 CSRF（非安全方法校验 `X-CSRF-Token`）、移除 permissive CORS、`GET /api/uploads/{id}` 按管理员/上传者/可读账本成员授权（否则 404）、登录失败限速（429 + `Retry-After`）、安全响应头与 tracing 请求日志。见 [PROGRESS.md](./PROGRESS.md)。
+- 安全基线（v0.5.0 已实现）：会话绑定 CSRF（非安全方法校验 `X-CSRF-Token`）、移除 permissive CORS、`GET /api/uploads/{id}` 按上传者/可读账本成员授权（否则 404）、登录失败限速（429 + `Retry-After`）、安全响应头与 tracing 请求日志。见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 6. 安全与隐私基线
 
 - 密码 scrypt（Node 兼容）；会话令牌只存 SHA-256 摘要；Cookie `HttpOnly` + `SameSite=Lax`（HTTPS 时 `COOKIE_SECURE=true` 加 `Secure`）。
-- 服务端强制权限：系统管理员全权；账本所有者/管理/读写/只读；前端隐藏按钮不是安全边界。
+- 服务端强制权限：全局管理员仅管理用户，不自动访问账本；账本权限由所有者/管理/读写/只读成员决定；前端隐藏按钮不是安全边界。
 - 管理约束：不能停用/降级/删除自己；始终至少保留一名启用的管理员；停用/重置密码后其会话立即失效。
 - 密钥与数据：不提交 `.env`、`data/`、`*.db`、上传文件；`.ebill` 导入校验路径穿越与引用完整性；附件按内容 sha256 去重。
 - 已实现（v0.5.0）：CSRF、登录限速、安全响应头、tracing 请求日志；可配置 `BASE_PATH` 已实现（2026-12-28，提交 `ec8ca2e`）；待办：argon2id 渐进升级、编号增量迁移器。

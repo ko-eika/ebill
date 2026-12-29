@@ -30,7 +30,7 @@ const dialog = useDialog()
 const message = useMessage()
 
 const permissions = computed(() =>
-  permissionsFor(props.ledger, auth.user?.id, auth.isAdmin),
+  permissionsFor(props.ledger, auth.user?.id),
 )
 
 const showForm = ref(false)

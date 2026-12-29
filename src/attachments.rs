@@ -339,7 +339,7 @@ pub async fn update_attachment(
     let input: AttachmentUpdateReq = parse_json(&body)?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_write, "当前权限不足，无法管理附件")?;
+    assert_permission(access.can_manage_attachments, "当前权限不足，无法管理附件")?;
     let ledger_id = access.ledger.id.clone();
     let row = get_attachment_joined(&conn, &ledger_id, &attachment_id)?;
     let name = match input.name {
@@ -400,7 +400,7 @@ pub async fn delete_attachment(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_write, "当前权限不足，无法管理附件")?;
+    assert_permission(access.can_manage_attachments, "当前权限不足，无法管理附件")?;
     let ledger_id = access.ledger.id.clone();
     let row = get_attachment_joined(&conn, &ledger_id, &attachment_id)?;
     let now = now_ms();
@@ -488,7 +488,7 @@ pub async fn create_folder(
     )?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_write, "当前权限不足，无法管理附件")?;
+    assert_permission(access.can_manage_attachments, "当前权限不足，无法管理附件")?;
     let ledger_id = access.ledger.id.clone();
     let duplicate: Option<String> = conn
         .query_row(
@@ -533,7 +533,7 @@ pub async fn rename_folder(
     )?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_write, "当前权限不足，无法管理附件")?;
+    assert_permission(access.can_manage_attachments, "当前权限不足，无法管理附件")?;
     let ledger_id = access.ledger.id.clone();
     let folder = get_folder_row(&conn, &ledger_id, &folder_id)?;
     let duplicate: Option<String> = conn
@@ -566,7 +566,7 @@ pub async fn delete_folder(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(access.can_write, "当前权限不足，无法管理附件")?;
+    assert_permission(access.can_manage_attachments, "当前权限不足，无法管理附件")?;
     let ledger_id = access.ledger.id.clone();
     let folder = get_folder_row(&conn, &ledger_id, &folder_id)?;
     conn.execute("BEGIN", [])?;
@@ -684,7 +684,7 @@ pub async fn get_upload(
             .optional()?;
         let allowed = match &row {
             Some(upload) => {
-                if user.role == "admin" || upload.uploaded_by.as_deref() == Some(user.id.as_str()) {
+                if upload.uploaded_by.as_deref() == Some(user.id.as_str()) {
                     true
                 } else {
                     // 附件被某个账本引用，且当前用户是该账本成员（任意权限，含只读）。
@@ -729,6 +729,11 @@ pub async fn get_upload(
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("private, max-age=3600"),
+    );
+    // 允许站内同源 iframe 预览（PDF 等），禁止第三方页面嵌入。
+    response.headers_mut().insert(
+        header::X_FRAME_OPTIONS,
+        header::HeaderValue::from_static("SAMEORIGIN"),
     );
     Ok(response)
 }

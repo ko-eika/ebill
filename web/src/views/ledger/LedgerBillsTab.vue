@@ -49,7 +49,7 @@ const message = useMessage()
 
 const ledger = computed(() => store.getLedger(String(route.params.id ?? '')))
 const permissions = computed(() =>
-  permissionsFor(ledger.value, auth.user?.id, auth.isAdmin),
+  permissionsFor(ledger.value, auth.user?.id),
 )
 
 const keyword = ref('')

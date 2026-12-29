@@ -74,6 +74,18 @@ pub fn find_member_by_user_id(
         .optional()?)
 }
 
+pub fn is_ledger_owner(conn: &Connection, ledger_id: &str, user_id: &str) -> ApiResult<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM ledger_members
+             WHERE ledger_id = ?1 AND user_id = ?2 AND role = 'owner' LIMIT 1",
+            params![ledger_id, user_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 pub fn get_owner_member(conn: &Connection, ledger_id: &str) -> ApiResult<MemberRow> {
     conn.query_row(
         "SELECT id, ledger_id, name, user_id, role, permission, joined_at
@@ -272,12 +284,27 @@ pub fn resolve_attachments(
     attachments: &[crate::validation::AttachmentRef],
     now: i64,
     base_path: &str,
+    user_id: &str,
 ) -> ApiResult<Vec<AttachmentJson>> {
     let mut result: Vec<AttachmentJson> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for item in attachments {
         if !seen.insert(item.id.clone()) {
             continue;
+        }
+        if get_ledger_attachment_with_upload(conn, ledger_id, &item.id)?.is_none() {
+            // 允许成员将本人上传的 upload 关联进账本；禁止引用其他用户未入本账本库的附件。
+            let uploaded_by: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT uploaded_by FROM uploads WHERE id = ?1",
+                    params![item.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match uploaded_by {
+                Some(Some(uid)) if uid == user_id => {}
+                _ => return Err(ApiError::forbidden("当前权限不足，无法管理附件")),
+            }
         }
         let row = ensure_ledger_attachment(conn, ledger_id, &item.id, None, now)?;
         result.push(AttachmentJson {

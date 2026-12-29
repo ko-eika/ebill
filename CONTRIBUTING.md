@@ -33,7 +33,7 @@
 3. `master` 上禁止：`-alpha` / `-beta` / `-rc` 的提交或标签、零碎开发提交、`merge` 提交、WIP / 临时提交。
 4. 转正流程是将 `preview` 相对上一正式标签的差异**压成一条**提交，不是 `git merge preview`（禁止在 `master` 产生合并提交）。
 5. 转正完成后把 `master` 同步回 `preview`（`git merge --ff-only master`），保证 `git diff master preview` 为空。
-6. **历史已重整（2026-12-28 经确认）**：`v0.1.0` 周期内的 `alpha` / `beta` 过程提交与零碎提交已合并为单一 `feat(v0.1.0)` 发布提交；`master` 现为 5 条正式里程碑提交：`v0.1.0`（`23cb8af`）、`v0.2.0`（`b5e8d24`）、`v0.3.0`（`14ddc44`）、`v0.4.0`、`v0.5.0`（见 `git log master`），各自带附注标签。同日按 §2 规范化了全部正式提交与 `preview` 文档提交的描述（标题写明「新增 / 修复 / 文档」等，正文分条列新增功能），代码树未变、仅提交哈希更新。原含 alpha/beta 的早期历史保留在本地备份分支 `dev/pre-normalization-2026-12`、`backup/origin-master-2026-12`、`backup/origin-preview-2026-12`（不推送、可删）。本地 `master` 已按里程碑历史覆盖推送至 `origin`（`https://github.com/ko-eika/ebill.git`，默认分支 `master`），`preview` 与 `master` 指向同一 `v0.4.0` 发布提交。
+6. **历史已重整（2026-12-28 经确认）**：`v0.1.0` 周期内的 `alpha` / `beta` 过程提交与零碎提交已合并为单一 `feat(v0.1.0)` 发布提交；`master` 现为 7 条正式里程碑提交：`v0.1.0`（`23cb8af`）、`v0.2.0`（`b5e8d24`）、`v0.3.0`（`14ddc44`）、`v0.4.0`、`v0.5.0`、`v0.5.1`、`v0.5.2`（见 `git log master`），各自带附注标签。同日按 §2 规范化了全部正式提交与 `preview` 文档提交的描述（标题写明「新增 / 修复 / 文档」等，正文分条列新增功能），代码树未变、仅提交哈希更新。原含 alpha/beta 的早期历史保留在本地备份分支 `dev/pre-normalization-2026-12`、`backup/origin-master-2026-12`、`backup/origin-preview-2026-12`（不推送、可删）。本地 `master` 已按里程碑历史推送至 `origin`（`https://github.com/ko-eika/ebill.git`，默认分支 `master`）；转正完成后 `preview` 与 `master` 指向同一最新正式发布提交。
 7. 本仓库默认分支为 `master`；此后不改写已发布历史，不 push、不改 remote，除非用户明确要求。
 
 ## 2. 提交描述规范
@@ -134,8 +134,10 @@ git diff master preview                                 # 应为空
 | `v0.3.0` | Rust 后端重构为单二进制（内嵌前端）；`/ebill` 子路径；Docker 多阶段构建；106 项 API 对照回归；CI 与 MIT 协议 | MINOR | `master` 提交 `14ddc44` + 附注标签 `v0.3.0` |
 | `v0.4.0` | 规范化与交付一致：统一仓库布局（根 crate + `web/`）、统一发布方式（交叉编译 musl 静态二进制 + `image/Dockerfile` 轻量镜像）、可配置 `BASE_PATH` 子路径部署、文档自包含 | MINOR | `master` 发布提交 + 附注标签 `v0.4.0` |
 | `v0.5.0` | 安全基线（CSRF、CORS、附件授权、登录限速、安全响应头）+ 工程与可观测性（tracing、请求日志、clippy / fmt 门禁、CI 补全）+ 前端规范化（模板原生标签迁移、类型集中 `api/types.ts`） | MINOR | ✅ 2026-12-29 已发布：`master` 发布提交 + 附注标签 `v0.5.0`，`preview` 同步 |
+| `v0.5.1` | 页面回归修复：修复 n-el 重构后的统计图表空白与侧栏品牌按钮样式失效 | PATCH | ✅ 2026-12-29 已发布：`master` 发布提交 + 附注标签 `v0.5.1`，`preview` 同步 |
+| `v0.5.2` | 修复 PDF 附件内嵌预览、`.ebill` 导出反馈与缺失附件引用一致性；收紧账本权限（全局管理员不默认访问账本、所有者最高权限、管理权限含分类与附件敏感操作、读写成员可上传附件）；修复 CI 格式检查与 108 项 API 回归脚本 | PATCH | ✅ 2026-12-29 已发布：`master` 发布提交 + 附注标签 `v0.5.2`，`preview` 同步 |
 
-> 说明：2026-12-28 重建后的 `master` 只有以上正式里程碑提交，`git log --oneline master` 现为 `v0.5.0 → v0.4.0 → v0.3.0 → v0.2.0 → v0.1.0`；同日按 §2 规范化了全部提交描述（标题写明「新增 / 修复 / 文档」等，正文分条列新增功能）。`master` 已覆盖推送至 `origin`（`ko-eika/ebill`），`preview` 已与 `master` 对齐。原含 alpha/beta 的早期开发历史仅存于本地备份分支（不推送）。
+> 说明：`master` 只保留以上正式里程碑提交，当前 `git log --oneline master` 为 `v0.5.2 → v0.5.1 → v0.5.0 → v0.4.0 → v0.3.0 → v0.2.0 → v0.1.0`；提交描述按 §2 规范化。`preview` 在每次转正后与 `master` 对齐；原含 alpha/beta 的早期开发历史及各里程碑发布前的过程提交保存在本地备份分支（不推送）。
 
 ## 6. AI 助手提交检查清单
 

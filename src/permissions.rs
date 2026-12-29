@@ -8,11 +8,11 @@ use crate::models::{LedgerRow, MemberRow, PublicUser};
 pub struct LedgerAccess {
     pub ledger: LedgerRow,
     pub member: Option<MemberRow>,
-    pub is_system_admin: bool,
     pub is_owner: bool,
     pub can_read: bool,
     pub can_write: bool,
     pub can_manage_categories: bool,
+    pub can_manage_attachments: bool,
     pub can_manage_members: bool,
     pub can_transfer_ownership: bool,
     pub can_delete_ledger: bool,
@@ -23,9 +23,10 @@ pub fn build_access(
     ledger: LedgerRow,
     user: &PublicUser,
 ) -> ApiResult<LedgerAccess> {
+    // 全局管理员角色只负责账号管理，不自动拥有任何账本数据权限；
+    // 账本权限完全由账本成员绑定与成员权限决定，所有者拥有最高权限。
     let member = find_member_by_user_id(conn, &ledger.id, &user.id)?;
-    let admin = user.role == "admin";
-    let can_read = member.is_some() || admin;
+    let can_read = member.is_some();
     let is_owner = member.as_ref().map(|m| m.role == "owner").unwrap_or(false);
     let member_can_write = member
         .as_ref()
@@ -35,17 +36,18 @@ pub fn build_access(
         .as_ref()
         .map(|m| m.role == "owner" || m.permission == "admin")
         .unwrap_or(false);
+    let member_can_manage_attachments = member_can_manage_categories;
     Ok(LedgerAccess {
         ledger,
         member,
-        is_system_admin: admin,
         is_owner,
         can_read,
-        can_write: admin || member_can_write,
-        can_manage_categories: admin || member_can_manage_categories,
-        can_manage_members: admin || is_owner,
-        can_transfer_ownership: admin || is_owner,
-        can_delete_ledger: admin || is_owner,
+        can_write: member_can_write,
+        can_manage_categories: member_can_manage_categories,
+        can_manage_attachments: member_can_manage_attachments,
+        can_manage_members: is_owner,
+        can_transfer_ownership: is_owner,
+        can_delete_ledger: is_owner,
     })
 }
 

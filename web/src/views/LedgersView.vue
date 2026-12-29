@@ -30,6 +30,7 @@ void store.ensureInitialized()
 const showForm = ref(false)
 const editing = ref<Ledger | null>(null)
 const showImport = ref(false)
+const exportingId = ref<string | null>(null)
 
 const ledgers = computed(() =>
   [...store.myLedgers].sort((a, b) => b.updatedAt - a.updatedAt),
@@ -53,23 +54,38 @@ function formatUpdated(ts: number): string {
 }
 
 function cardMenu(ledger: Ledger): DropdownOption[] {
-  const permissions = permissionsFor(ledger, auth.user?.id, auth.isAdmin)
+  const permissions = permissionsFor(ledger, auth.user?.id)
   const options: DropdownOption[] = []
   if (permissions.canWrite) {
     options.push({ key: 'edit', label: t('ledgers.edit') })
   }
-  options.push({ key: 'export', label: t('ledgers.exportEbill') })
-  if (permissions.isOwner || permissions.isSystemAdmin) {
+  const exporting = exportingId.value === ledger.id
+  options.push({
+    key: 'export',
+    label: exporting ? t('ledgers.exporting') : t('ledgers.exportEbill'),
+    disabled: exporting,
+  })
+  if (permissions.isOwner) {
     options.push({ key: 'delete', label: t('ledgers.delete') })
   }
   return options
 }
 
-function onCardMenu(key: string, ledger: Ledger) {
+async function onCardMenu(key: string, ledger: Ledger) {
   if (key === 'export') {
-    void exportLedger(ledger.id, ledger.name).catch((error) =>
-      message.error(getApiErrorMessage(error, t('ledgers.exportFailed'))),
-    )
+    if (exportingId.value === ledger.id) return
+    exportingId.value = ledger.id
+    const loading = message.loading(t('ledgers.exporting'), { duration: 0 })
+    try {
+      await exportLedger(ledger.id, ledger.name)
+      loading.destroy()
+      message.success(t('ledgers.exportStarted', { name: ledger.name }))
+    } catch (error) {
+      loading.destroy()
+      message.error(getApiErrorMessage(error, t('ledgers.exportFailed')))
+    } finally {
+      exportingId.value = null
+    }
   } else if (key === 'edit') {
     editing.value = ledger
     showForm.value = true

@@ -99,9 +99,8 @@ export const useLedgerStore = defineStore('ledgers', () => {
     },
   )
 
-  /** 当前用户可访问的账本：绑定的成员账本；系统管理员可访问全部账本 */
+  /** 当前用户可访问的账本：只包含绑定为成员的账本（全局管理员也不额外放行） */
   const myLedgers = computed(() => {
-    if (auth.isAdmin) return ledgers.value
     const userId = auth.user?.id
     if (userId == null) return []
     return ledgers.value.filter((ledger) =>

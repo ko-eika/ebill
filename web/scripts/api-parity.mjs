@@ -97,6 +97,7 @@ const jsonReq = (method, body) => ({ method, headers: { 'Content-Type': 'applica
 
 // ===== B. 用户管理 =====
 const adminCookie = cookie
+const adminCsrf = csrf
 let createdUserId = ''
 {
   const d = await jcall('/users/directory')
@@ -133,6 +134,7 @@ let createdUserId = ''
   const dir2 = await jcall('/users/directory')
   assert(dir2.status === 200, 'normal user directory ok')
   cookie = adminCookie
+  csrf = adminCsrf
 }
 
 // ===== C. 账本 / 成员 / 分类 =====
@@ -146,9 +148,11 @@ let childCat = ''
 {
   const list = await jcall('/ledgers')
   assert(list.status === 200 && list.body.ledgers.length >= 2, 'list ledgers')
-  const home = list.body.ledgers.find((l) => l.name === '宅基地自建房')
+  const home = list.body.ledgers.find((l) => l.name.startsWith('宅基地自建房'))
   const testL = list.body.ledgers.find((l) => l.name === '测试账本')
-  assert(!!home && home.bills.length === 42 && home.bills.reduce((s, b) => s + toCents(b.amount), 0) === 9085470, 'home ledger 42 bills / 9085470')
+  const homeBills = home ? home.bills.length : 0
+  const homeTotal = home ? home.bills.reduce((s, b) => s + toCents(b.amount), 0) : 0
+  assert(!!home && homeBills === 46 && homeTotal === 9318650, `home ledger ${homeBills} bills / ${homeTotal}`)
   assert(!!testL && testL.bills.length === 23, 'test ledger 23 bills')
   const meBody = (await jcall('/auth/me')).body
   eikaUserId = meBody.user.id
@@ -161,10 +165,12 @@ let childCat = ''
 
   // 非成员读取应 404
   const savedCookie = cookie
+  const savedCsrf = csrf
   const nl = await jcall('/auth/login', jsonReq('POST', { username: 'parityuser', password: 'newuserpass-123' }))
   const nonMemberPatch = await jcall(`/ledgers/${tempLedgerId}`, jsonReq('PATCH', { name: 'hack' }))
   assert(nonMemberPatch.status === 404 && nonMemberPatch.body.error?.code === 'LEDGER_NOT_FOUND', 'non-member ledger access 404')
   cookie = savedCookie
+  csrf = savedCsrf
   assert(nl.status === 200, 'login normal user for boundary test')
 
   // 成员
@@ -289,7 +295,10 @@ let folderId = ''
 const extraLedgerIds = []
 {
   const list = (await jcall('/ledgers')).body.ledgers
-  const home = list.find((l) => l.name === '宅基地自建房')
+  const home = list.find((l) => l.name.startsWith('宅基地自建房'))
+  const homeBills = home ? home.bills.length : 0
+  const homeTotal = home ? home.bills.reduce((s, b) => s + toCents(b.amount), 0) : 0
+  const homeCategories = home ? home.categories.length : 0
   const exp = await call(`/ledgers/${home.id}/export`)
   const expBuf = Buffer.from(await exp.arrayBuffer())
   fs.writeFileSync('/tmp/parity-export.ebill', expBuf)
@@ -300,8 +309,8 @@ const extraLedgerIds = []
   const data = JSON.parse(strFromU8(entries['ledger.json']))
   assert(manifest.format === 'eikabill-ledger' && manifest.formatVersion === 1 && manifest.idAlgorithm === 'snowflake-2020', 'ebill manifest metadata')
   assert(manifest.ledgerSha256 === sha(entries['ledger.json']), 'ebill ledger sha256')
-  assert(manifest.files.length === 67 && manifest.files.every((f) => entries[f.path] && entries[f.path].length === f.size && sha(entries[f.path]) === f.sha256), 'ebill 67 attachment checksums')
-  assert(data.bills.length === 42 && data.bills.reduce((s, b) => s + toCents(b.amount), 0) === 9085470 && data.members.length === 3, 'ebill ledger data counts')
+  assert(manifest.files.length === 68 && manifest.files.every((f) => entries[f.path] && entries[f.path].length === f.size && sha(entries[f.path]) === f.sha256), 'ebill 68 attachment checksums')
+  assert(data.bills.length === homeBills && data.bills.reduce((s, b) => s + toCents(b.amount), 0) === homeTotal && data.members.length === 3, 'ebill ledger data counts')
 
   // 构造修改包：改备注 + 新增 + 删除
   const modEntries = {}
@@ -326,25 +335,25 @@ const extraLedgerIds = []
   const hua = data.members.find((m) => m.name === '华').id
   const uploadRaw = (path, buf, headers = {}) => call(path, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...headers }, body: buf })
   const encDec = (d) => Buffer.from(JSON.stringify(d)).toString('base64')
-  const expectedBase = 9085470 - toCents(removedBill.amount)
+  const expectedBase = homeTotal - toCents(removedBill.amount)
 
   // plan merge on home
   let pr = await uploadRaw(`/ledgers/import/plan?mode=merge&targetLedgerId=${home.id}&bindMemberId=${hua}`, modBuf)
   let pj = JSON.parse(await pr.text())
   let plan = pj.plan
-  assert(pr.status === 200 && plan.totals.before.bills === 42 && plan.totals.after.bills === 43 && plan.totals.after.totalAmountCents === 9085470 + 12345, 'plan merge totals 42->43 / 9097815')
+  assert(pr.status === 200 && plan.totals.before.bills === homeBills && plan.totals.after.bills === homeBills + 1 && plan.totals.after.totalAmountCents === homeTotal + 12345, `plan merge totals ${homeBills}->${homeBills + 1} / ${homeTotal + 12345}`)
   const conflictBills = plan.sections.bills.filter((i) => i.status === 'conflict')
   const addedRow = plan.sections.bills.find((i) => i.status === 'added')
   const existingOnly = plan.sections.bills.find((i) => i.existing && !i.incoming)
   assert(conflictBills.length === 1 && conflictBills[0].diffFields.includes('note') && conflictBills[0].diffFields.length === 1, 'plan conflict only on note')
-  assert(!!addedRow && !!existingOnly && plan.sections.bills.length === 43, 'plan added + existing-only rows')
+  assert(!!addedRow && !!existingOnly && plan.sections.bills.length === homeBills + 1, 'plan added + existing-only rows')
   assert(plan.sections.attachments.every((i) => i.decision === 'keep' && i.status === 'unchanged'), 'plan attachments matched by sha keep')
 
   // decisions
   const decisions = { bills: { [addedRow.key]: 'keep', [existingOnly.key]: 'drop' } }
   pr = await uploadRaw(`/ledgers/import/plan?mode=merge&targetLedgerId=${home.id}&bindMemberId=${hua}`, modBuf, { 'X-Ebill-Decisions': encDec(decisions) })
   pj = JSON.parse(await pr.text())
-  assert(pj.plan.totals.after.bills === 41 && pj.plan.totals.after.totalAmountCents === expectedBase, 'plan with decisions 41 / 8895470')
+  assert(pj.plan.totals.after.bills === homeBills - 1 && pj.plan.totals.after.totalAmountCents === expectedBase, `plan with decisions ${homeBills - 1} / ${expectedBase}`)
 
   // 损坏文件 / 非 zip / 非法绑定 / 非法决策
   let r = await uploadRaw(`/ledgers/import/plan?mode=new&bindMemberId=${hua}`, badBuf)
@@ -364,7 +373,7 @@ const extraLedgerIds = []
   // 导入：新账本（跳过新增）
   r = await uploadRaw(`/ledgers/import?mode=new&bindMemberId=${hua}`, modBuf, { 'X-Ebill-Decisions': encDec(decisions) })
   let imp = JSON.parse(await r.text())
-  assert(r.status === 200 && imp.ledger?.bills?.length === 41 && imp.ledger.bills.reduce((s, b) => s + toCents(b.amount), 0) === expectedBase, 'import new with decisions 41 bills / 8895470')
+  assert(r.status === 200 && imp.ledger?.bills?.length === homeBills - 1 && imp.ledger.bills.reduce((s, b) => s + toCents(b.amount), 0) === expectedBase, `import new with decisions ${homeBills - 1} bills / ${expectedBase}`)
   const newL = imp.ledger
   extraLedgerIds.push(newL.id)
   assert(newL.members.find((m) => m.name === '华').userId === eikaUserId && newL.members.find((m) => m.name === '华').role === 'owner' && newL.members.filter((m) => m.name !== '华').every((m) => !m.userId), 'new ledger owner bound to hua only')
@@ -375,7 +384,7 @@ const extraLedgerIds = []
   extraLedgerIds.push(mergeLedger.id)
   r = await uploadRaw(`/ledgers/import?mode=merge&targetLedgerId=${mergeLedger.id}&bindMemberId=${hua}`, modBuf)
   imp = JSON.parse(await r.text())
-  assert(r.status === 200 && imp.ledger?.bills?.length === 42 && imp.ledger.bills.reduce((s, b) => s + toCents(b.amount), 0) === 9085470 - toCents(removedBill.amount) + 12345, 'import merge into temp 42 bills / 8907815')
+  assert(r.status === 200 && imp.ledger?.bills?.length === homeBills && imp.ledger.bills.reduce((s, b) => s + toCents(b.amount), 0) === homeTotal - toCents(removedBill.amount) + 12345, `import merge into temp ${homeBills} bills / ${homeTotal - toCents(removedBill.amount) + 12345}`)
   assert(imp.ledger.members.some((m) => m.userId === eikaUserId && m.role === 'owner'), 'merge keeps existing owner')
 
   // 导入：覆盖默认（原有内容 + 新文件）
@@ -386,30 +395,39 @@ const extraLedgerIds = []
   assert(r.status === 200, 'seed replace ledger with original export')
   pr = await uploadRaw(`/ledgers/import/plan?mode=replace&targetLedgerId=${repLedger.id}&bindMemberId=${hua}`, modBuf)
   pj = JSON.parse(await pr.text())
-  assert(pj.plan.totals.after.bills === 42 && pj.plan.totals.after.totalAmountCents === 9085470 - toCents(removedBill.amount) + 12345, 'replace default plan 42 bills / 8907815')
+  assert(pj.plan.totals.after.bills === homeBills && pj.plan.totals.after.totalAmountCents === homeTotal - toCents(removedBill.amount) + 12345, `replace default plan ${homeBills} bills / ${homeTotal - toCents(removedBill.amount) + 12345}`)
   assert(pj.plan.sections.bills.filter((i) => i.decision === 'drop').length === 1, 'replace default drops 1 existing-only bill')
   r = await uploadRaw(`/ledgers/import?mode=replace&targetLedgerId=${repLedger.id}&bindMemberId=${hua}`, modBuf)
   imp = JSON.parse(await r.text())
   assert(r.status === 200 && imp.ledger?.id === repLedger.id, 'replace keeps ledger id')
   const repL = imp.ledger
-  assert(repL.bills.length === 42 && repL.bills.reduce((s, b) => s + toCents(b.amount), 0) === 9085470 - toCents(removedBill.amount) + 12345, 'replace default bills/total')
+  assert(repL.bills.length === homeBills && repL.bills.reduce((s, b) => s + toCents(b.amount), 0) === homeTotal - toCents(removedBill.amount) + 12345, 'replace default bills/total')
   assert(repL.members.length === 3 && repL.members.find((m) => m.name === '华').role === 'owner' && repL.members.filter((m) => m.name !== '华').every((m) => !m.userId), 'replace members owner hua bound')
-  assert(repL.categories.length === 26 && repL.name === '宅基地自建房', 'replace categories 26 + ledger name')
+  assert(repL.categories.length === homeCategories && repL.name === home.name, `replace categories ${homeCategories} + ledger name`)
 
   // 非所有者覆盖/计划被拒绝
   const saved = cookie
+  const savedCsrf = csrf
   // 使用普通用户创建账本，再切回管理员尝试覆盖
   const nl = await jcall('/auth/login', jsonReq('POST', { username: 'parityuser', password: 'newuserpass-123' }))
   const cOther = await jcall('/ledgers', jsonReq('POST', { name: '他人账本', description: '', color: '#2563eb' }))
   const otherId = cOther.body.ledger.id
-  extraLedgerIds.push(otherId)
   cookie = saved
+  csrf = savedCsrf
   r = await uploadRaw(`/ledgers/import?mode=replace&targetLedgerId=${otherId}&bindMemberId=${hua}`, modBuf)
   eb = JSON.parse(await r.text())
   assert(r.status === 400 && eb.error?.code === 'FORBIDDEN', 'replace other ledger forbidden 400')
   r = await uploadRaw(`/ledgers/import/plan?mode=merge&targetLedgerId=${otherId}&bindMemberId=${hua}`, modBuf)
   eb = JSON.parse(await r.text())
   assert(r.status === 400 && eb.error?.code === 'FORBIDDEN', 'plan other ledger forbidden 400')
+
+  // 他人账本由所有者自行删除（管理员不再拥有删除他人账本的权限）
+  const nl2 = await jcall('/auth/login', jsonReq('POST', { username: 'parityuser', password: 'newuserpass-123' }))
+  assert(nl2.status === 200, 'relogin owner for cleanup')
+  const delOther = await jcall(`/ledgers/${otherId}`, { method: 'DELETE' })
+  assert(delOther.status === 200, 'cleanup delete other ledger as owner')
+  cookie = saved
+  csrf = savedCsrf
 
   // 清理
   for (const id of [tempLedgerId, ...extraLedgerIds]) {

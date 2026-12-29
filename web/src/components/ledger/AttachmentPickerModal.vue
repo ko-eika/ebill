@@ -20,6 +20,8 @@ const props = defineProps<{
   show: boolean
   ledgerId: string
   selectedIds: string[]
+  canUpload: boolean
+  canManageAttachments: boolean
 }>()
 
 const emit = defineEmits<{
@@ -170,6 +172,7 @@ function readAsDataURL(file: File): Promise<string> {
 }
 
 async function uploadOne(raw: File, folderId: string | null = currentFolderId.value) {
+  if (!props.canUpload) return
   try {
     const data = await readAsDataURL(raw)
     const result = await uploadLedgerAttachment(props.ledgerId, {
@@ -193,6 +196,7 @@ async function uploadOne(raw: File, folderId: string | null = currentFolderId.va
 }
 
 function handleUploadFiles(files: UploadFileInfo[]) {
+  if (!props.canUpload) return
   for (const file of files) {
     if (processedFileIds.has(file.id)) continue
     processedFileIds.add(file.id)
@@ -214,20 +218,21 @@ function hasDraggedFiles(event: DragEvent): boolean {
 }
 
 function onDragEnter(event: DragEvent) {
-  if (!hasDraggedFiles(event)) return
+  if (!props.canUpload || !hasDraggedFiles(event)) return
   event.preventDefault()
   dragDepth += 1
   dragging.value = true
 }
 
 function onDragOver(event: DragEvent) {
-  if (!hasDraggedFiles(event)) return
+  if (!props.canUpload || !hasDraggedFiles(event)) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
   dragging.value = true
 }
 
 function onDragLeave(event: DragEvent) {
+  if (!props.canUpload) return
   event.preventDefault()
   dragDepth = Math.max(0, dragDepth - 1)
   if (dragDepth === 0) dragging.value = false
@@ -295,7 +300,7 @@ async function processDropItems(items: DropUploadItem[]) {
   const folderCache = new Map<string, string>()
   for (const item of items) {
     let targetFolderId: string | null = currentFolderId.value
-    if (item.folderName) {
+    if (item.folderName && props.canManageAttachments) {
       try {
         targetFolderId = await ensureFolderForDrop(item.folderName, folderCache)
       } catch (error) {
@@ -313,6 +318,7 @@ async function processDropItems(items: DropUploadItem[]) {
 }
 
 function onDrop(event: DragEvent) {
+  if (!props.canUpload) return
   event.preventDefault()
   dragDepth = 0
   dragging.value = false
@@ -412,6 +418,7 @@ function confirm() {
           :placeholder="t('attachments.searchPh')"
         />
         <n-upload
+          v-if="canUpload"
           :show-file-list="false"
           :default-upload="false"
           multiple

@@ -31,7 +31,7 @@ ebill/
 ├── web/                               # 前端（Vue 3 + TS + Vite + Naive UI），页面在 src/views/
 │   ├── package.json  package-lock.json  index.html  vite.config.ts  tsconfig*.json
 │   ├── src/{api,components,layouts,stores,views,i18n,router,utils,mock,...}
-│   └── scripts/api-parity.mjs         # 106 项 API 一致性回归脚本
+│   └── scripts/api-parity.mjs         # 108 项 API 一致性回归脚本
 ├── docs/                              # PLAN / PROGRESS / DEPLOY / STANDARDS / PITFALLS / ID_SPEC / EBILLE_FORMAT / archive
 ├── Dockerfile  deploy.sh  .env.example
 ├── image/Dockerfile                   # 轻量运行镜像（ubuntu:latest + 预编译二进制，evo 发布用；二进制不入库）
@@ -49,7 +49,7 @@ cd web && npm run typecheck        # 前端 vue-tsc
 cd web && npm run build            # 前端构建 → web/dist（必须先于 cargo build）
 cargo build --release --locked     # 根 crate，build.rs 内嵌 web/dist → target/release/eikabill-server
 cargo test --release --locked      # Rust 单元 + API 冒烟（需先有 web/dist）
-cd web && npm run test:parity      # 106 项 API 回归（需已构建、隔离数据副本）
+cd web && npm run test:parity      # 108 项 API 回归（需已构建、隔离数据副本）
 cargo clippy --all-targets && cargo fmt --all -- --check
 ```
 
@@ -63,7 +63,7 @@ cargo clippy --all-targets && cargo fmt --all -- --check
 2. **主题只改 `web/src/theme.ts` 与 `web/src/style.css` 默认变量**。组件只用语义变量（`--eb-primary*`、`--eb-primary-soft-text`、`--eb-primary-ring`、中性色 token），不硬编码颜色、不覆盖 Naive 内部类名；`:deep` 仅用于必要布局微调。
 3. **i18n 全覆盖**：所有用户可见文案写进 `web/src/i18n` 的 zh-CN 与 en 词条，不写裸中文；未适配语言回退中文；持久化键 `eb-locale`。
 4. **配置归属与密钥**：运行时配置只走环境变量 `PORT`、`DATA_DIR`、`COOKIE_SECURE`、`SNOWFLAKE_WORKER_ID`、`BASE_PATH`（默认 `/ebill`）；不在代码、日志、测试、文档中写入真实密钥或用户数据；测试只用假值、临时 `DATA_DIR`。数据库与 `uploads/` 绝不提交。
-5. **认证与授权**：会话 cookie `HttpOnly` + `SameSite=Lax`，令牌只存 SHA-256 摘要；密码 `scrypt` 加盐哈希；所有账本数据接口必须服务端校验权限（所有权 / 管理 / 读写 / 只读，系统管理员全权限）；附件需登录后访问；自我保护规则（不能停用/降级/删除自己，至少保留一名启用管理员，停用或改密使会话失效）。
+5. **认证与授权**：会话 cookie `HttpOnly` + `SameSite=Lax`，令牌只存 SHA-256 摘要；密码 `scrypt` 加盐哈希；所有账本数据接口必须服务端校验账本成员权限（所有者 / 管理 / 读写 / 只读；全局管理员仅管理用户，不自动访问账本数据，除非以成员身份加入）；附件需登录后访问；自我保护规则（不能停用/降级/删除自己，至少保留一名启用管理员，停用或改密使会话失效）。
 6. **错误契约**：接口错误统一错误信封（`docs/STANDARDS.md`），字段级校验错误用约定字段名，前端按同一结构展示；不要自创状态码语义。
 7. **数据库**：SQLite 开启 WAL 与外键；schema 版本记录在 `src/db.rs` 的 `user_version`（当前 v9），基线 SQL 在 `migrations/0001_baseline_v9.sql`；任何结构变更必须递增 `user_version` 并新增编号迁移/增量逻辑，同步更新 `docs/PLAN.md` 数据模型；主键统一雪花 ID（规则见 `docs/ID_SPEC.md`），金额以「分」为整数存储。
 8. **`.ebill` 格式**：导出结构变更必须递增 `docs/EBILLE_FORMAT.md` 的 `formatVersion`，保持向后兼容或明确拒绝旧版本。
@@ -76,7 +76,7 @@ cargo clippy --all-targets && cargo fmt --all -- --check
     - **`master` 禁止出现 alpha / beta / rc 提交或标签**、禁止零碎提交、禁止 merge commit、禁止 WIP。
     - 转正后把 `master` 同步回 `preview`（保证 `git diff master preview` 为空）。不 push、不改写已发布历史、不改 remote，除非用户明确要求。
     - 版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0：不兼容 → MAJOR；向后兼容新功能 / 重点交付 → MINOR；仅修复 → PATCH。版本号同时同步 `web/package.json` 与 `web/package-lock.json`（`Cargo.toml` 的 `version` 保持同号）。
-    - 当前 `master` 共 5 条正式里程碑提交（`v0.1.0` → `v0.2.0` → `v0.3.0` → `v0.4.0` → `v0.5.0`，均带附注标签），`preview` 已同步 `v0.5.0` 发布提交并推送至 `origin`（`https://github.com/ko-eika/ebill.git`）；原含 alpha / beta 与过程提交的早期历史保存在本地备份分支（`dev/pre-normalization-2026-12`、`backup/preview-before-v0.4.0`，不推送）。
+    - 当前 `master` 共 7 条正式里程碑提交（`v0.1.0` → `v0.2.0` → `v0.3.0` → `v0.4.0` → `v0.5.0` → `v0.5.1` → `v0.5.2`，均带附注标签），`preview` 已同步 `v0.5.2` 发布提交；原含 alpha / beta 与过程提交的早期历史及发布前开发过程提交保存在本地备份分支（`dev/pre-normalization-2026-12`、`backup/preview-before-v0.4.0`、`backup/preview-before-v0.5.2`，不推送）。
 
 ## 文件导览
 
@@ -89,7 +89,7 @@ cargo clippy --all-targets && cargo fmt --all -- --check
 | `web/src/stores/` | Pinia：认证、外观（主题 / 语言）、账本 |
 | `web/src/i18n/`、`theme.ts`、`style.css` | 国际化词条、设计令牌与 Naive 主题覆盖、全局变量 |
 | `web/src/mock/` | 账本类型与分摊 / 权限 / 分类树计算辅助 |
-| `web/scripts/api-parity.mjs` | 106 项 API 一致性回归脚本（`npm run test:parity`） |
+| `web/scripts/api-parity.mjs` | 108 项 API 一致性回归脚本（`npm run test:parity`） |
 | `build.rs` | 构建期内嵌 `web/dist` |
 | `migrations/` | 编号 SQL 迁移（`0001_baseline_v9.sql` 为 v9 基线） |
 | `src/app.rs` | 路由装配：按 `BASE_PATH` 挂载 `/api` 接口与内嵌前端、注入 `<base href>`、根路径保留 `/api/health` |

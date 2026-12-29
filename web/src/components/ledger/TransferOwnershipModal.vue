@@ -33,7 +33,7 @@ const currentOwner = computed(() =>
   props.ledger.members.find((m) => m.role === 'owner'),
 )
 
-/** 候选用户：当前登录用户（系统管理员可转回自己）+ 系统用户目录，排除当前所有者 */
+/** 候选用户：系统用户目录，排除当前所有者 */
 const candidates = computed<DirectoryUser[]>(() => {
   const ownerUserId = currentOwner.value?.userId ?? null
   const list: DirectoryUser[] = []

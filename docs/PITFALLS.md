@@ -21,7 +21,7 @@
 - **导入事务与临时文件**：导出先写临时 `.ebill` 再流式响应并清理；导入先落临时文件再解析；数据库写入与决策应用走事务，失败回滚并清理临时文件。
 - **所有权绑定唯一约束**：`ledger_members(ledger_id, user_id)` 唯一；绑定新所有者时先插入再原子切换，清理其他成员的 owner 角色和同用户绑定，否则 409/500。
 - **权限失败语义**：非成员访问账本返回 404 `LEDGER_NOT_FOUND`（不泄露存在性）；权限不足返回 403 `FORBIDDEN`；导入接口对非所有者目标按历史行为返回 400，不要"顺手统一"成 403 破坏存量契约。
-- **API 对照脚本**：`web/scripts/api-parity.mjs`（`cd web && npm run test:parity`）依赖隔离副本 `TEST_DB` 与 `BASE`，不要指向真实 `data/`；脚本 106 项断言覆盖导入/导出/权限边界。
+- **API 对照脚本**：`web/scripts/api-parity.mjs`（`cd web && npm run test:parity`）依赖隔离副本 `TEST_DB` 与 `BASE`，不要指向真实 `data/`；脚本 108 项断言覆盖导入/导出/权限边界。
 - **静态资源**：`src/embedded.rs` 负责内嵌资源与缓存头（`/assets/*` 长缓存，`index.html` 不缓存）；新增静态路径需同时更新路由与缓存策略。
 
 ## 前端（Vue / Naive UI）

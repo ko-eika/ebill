@@ -161,25 +161,15 @@ pub async fn list_ledgers(
 ) -> ApiResult<Response> {
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    let ids: Vec<String> = if user.role == "admin" {
-        let mut stmt =
-            conn.prepare("SELECT id FROM ledgers ORDER BY updated_at DESC, rowid DESC")?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    } else {
-        let mut stmt = conn.prepare(
-            "SELECT DISTINCT l.id AS id FROM ledgers l
-             JOIN ledger_members lm ON lm.ledger_id = l.id
-             WHERE lm.user_id = ?1
-             ORDER BY l.updated_at DESC, l.rowid DESC",
-        )?;
-        let rows = stmt
-            .query_map(params![user.id], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    };
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT l.id AS id FROM ledgers l
+         JOIN ledger_members lm ON lm.ledger_id = l.id
+         WHERE lm.user_id = ?1
+         ORDER BY l.updated_at DESC, l.rowid DESC",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map(params![user.id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
     let mut ledgers = Vec::new();
     for id in ids {
         ledgers.push(build_ledger_json(&conn, &id, &state.base_path)?);
@@ -347,10 +337,7 @@ pub async fn delete_ledger(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(
-        access.can_delete_ledger,
-        "只有账本所有者或系统管理员可以删除账本",
-    )?;
+    assert_permission(access.can_delete_ledger, "只有账本所有者可以删除账本")?;
     let ledger_id = access.ledger.id;
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
@@ -397,10 +384,7 @@ pub async fn add_member(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(
-        access.can_manage_members,
-        "只有账本所有者或系统管理员可以管理成员",
-    )?;
+    assert_permission(access.can_manage_members, "只有账本所有者可以管理成员")?;
     let input: MemberCreateReq = parse_json(&body)?;
     let ledger_id = access.ledger.id.clone();
     let mut bound_user: Option<(String, String)> = None;
@@ -477,10 +461,7 @@ pub async fn update_member(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(
-        access.can_manage_members,
-        "只有账本所有者或系统管理员可以管理成员",
-    )?;
+    assert_permission(access.can_manage_members, "只有账本所有者可以管理成员")?;
     let ledger_id = access.ledger.id.clone();
     let input: MemberUpdateReq = parse_json(&body)?;
     let member = get_member_row(&conn, &ledger_id, &member_id)?;
@@ -568,10 +549,7 @@ pub async fn remove_member(
     let user = auth.require()?;
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let access = require_ledger_read(&conn, &id, &user)?;
-    assert_permission(
-        access.can_manage_members,
-        "只有账本所有者或系统管理员可以管理成员",
-    )?;
+    assert_permission(access.can_manage_members, "只有账本所有者可以管理成员")?;
     let ledger_id = access.ledger.id.clone();
     let member = get_member_row(&conn, &ledger_id, &member_id)?;
     if member.role == "owner" {
@@ -674,7 +652,7 @@ pub async fn transfer_ownership(
     let access = require_ledger_read(&conn, &id, &user)?;
     assert_permission(
         access.can_transfer_ownership,
-        "只有账本所有者或系统管理员可以转让所有权",
+        "只有账本所有者可以转让所有权",
     )?;
     let ledger_id = access.ledger.id.clone();
     let input: TransferOwnershipReq = parse_json(&body)?;
@@ -1023,6 +1001,7 @@ fn build_bill_fields(
     state: &AppState,
     ledger_id: &str,
     input: &BillReq,
+    user_id: &str,
 ) -> ApiResult<BuiltBillFields> {
     let (title, amount, date, note, attachment_refs) = validate_bill_input(input)?;
     let amount_cents = to_cents(amount);
@@ -1083,6 +1062,7 @@ fn build_bill_fields(
         &attachment_refs,
         now_ms(),
         &state.base_path,
+        user_id,
     )?;
     Ok(BuiltBillFields {
         title,
@@ -1108,7 +1088,7 @@ pub async fn add_bill(
     let access = require_ledger_read(&conn, &id, &user)?;
     assert_permission(access.can_write, "当前权限不足，无法管理账目")?;
     let ledger_id = access.ledger.id.clone();
-    let fields = build_bill_fields(&conn, &state, &ledger_id, &input)?;
+    let fields = build_bill_fields(&conn, &state, &ledger_id, &input, &user.id)?;
     let now = now_ms();
     let bill_id = state.next_id()?;
     let created_by = current_member_id(&conn, &ledger_id, &user.id)?;
@@ -1162,7 +1142,7 @@ pub async fn update_bill(
     assert_permission(access.can_write, "当前权限不足，无法管理账目")?;
     let ledger_id = access.ledger.id.clone();
     let bill = get_bill_row(&conn, &ledger_id, &bill_id)?;
-    let fields = build_bill_fields(&conn, &state, &ledger_id, &input)?;
+    let fields = build_bill_fields(&conn, &state, &ledger_id, &input, &user.id)?;
     let now = now_ms();
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {
@@ -1264,6 +1244,7 @@ fn build_settlement_fields(
     state: &AppState,
     ledger_id: &str,
     input: &SettlementReq,
+    user_id: &str,
 ) -> ApiResult<BuiltSettlementFields> {
     let (from_member_id, to_member_id, amount, date, note, attachment_refs) =
         validate_settlement_input(input)?;
@@ -1282,6 +1263,7 @@ fn build_settlement_fields(
         &attachment_refs,
         now_ms(),
         &state.base_path,
+        user_id,
     )?;
     Ok(BuiltSettlementFields {
         from_member_id,
@@ -1305,7 +1287,7 @@ pub async fn add_settlement(
     let access = require_ledger_read(&conn, &id, &user)?;
     assert_permission(access.can_write, "当前权限不足，无法管理转账记录")?;
     let ledger_id = access.ledger.id.clone();
-    let fields = build_settlement_fields(&conn, &state, &ledger_id, &input)?;
+    let fields = build_settlement_fields(&conn, &state, &ledger_id, &input, &user.id)?;
     let now = now_ms();
     let settlement_id = state.next_id()?;
     let created_by = current_member_id(&conn, &ledger_id, &user.id)?;
@@ -1356,7 +1338,7 @@ pub async fn update_settlement(
     assert_permission(access.can_write, "当前权限不足，无法管理转账记录")?;
     let ledger_id = access.ledger.id.clone();
     let settlement = get_settlement_row(&conn, &ledger_id, &settlement_id)?;
-    let fields = build_settlement_fields(&conn, &state, &ledger_id, &input)?;
+    let fields = build_settlement_fields(&conn, &state, &ledger_id, &input, &user.id)?;
     let now = now_ms();
     conn.execute("BEGIN", [])?;
     let result = (|| -> ApiResult<()> {

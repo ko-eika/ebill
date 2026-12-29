@@ -80,7 +80,6 @@ struct ExportAttachmentRow {
     created_at: i64,
     updated_at: i64,
     mime_type: String,
-    sha256: Option<String>,
     path: String,
 }
 
@@ -112,7 +111,7 @@ fn export_ebill_to_file(
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut att_stmt = conn.prepare(
-        "SELECT la.upload_id, la.name, la.folder_id, la.created_at, la.updated_at, u.type, u.sha256, u.path
+        "SELECT la.upload_id, la.name, la.folder_id, la.created_at, la.updated_at, u.type, u.path
          FROM ledger_attachments la JOIN uploads u ON u.id = la.upload_id
          WHERE la.ledger_id = ?1 ORDER BY la.rowid ASC",
     )?;
@@ -125,8 +124,7 @@ fn export_ebill_to_file(
                 created_at: r.get(3)?,
                 updated_at: r.get(4)?,
                 mime_type: r.get(5)?,
-                sha256: r.get(6)?,
-                path: r.get(7)?,
+                path: r.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -135,10 +133,18 @@ fn export_ebill_to_file(
     let mut manifest_files: Vec<EbillManifestFile> = Vec::new();
     let mut ebill_attachments: Vec<EbillAttachment> = Vec::new();
     let mut emitted_paths: HashSet<String> = HashSet::new();
+    let mut exported_attachment_ids: HashSet<String> = HashSet::new();
     for row in &att_rows {
         let file_name = Path::new(&row.path).file_name().unwrap_or_default();
         let file_path = uploads_dir.join(file_name);
-        if !file_path.exists() {
+        if !file_path.is_file() {
+            // 本地附件文件缺失时无法导出原始字节，跳过该附件及其在账目/结算中的引用，
+            // 避免生成引用不存在附件、导入时必然失败的 .ebill 文件。
+            tracing::warn!(
+                upload_id = %row.upload_id,
+                name = %row.name,
+                "导出账本时跳过缺失的附件文件"
+            );
             continue;
         }
         let bytes = std::fs::read(&file_path)?;
@@ -155,7 +161,7 @@ fn export_ebill_to_file(
                 size: bytes.len(),
             });
         }
-        let _ = &row.sha256;
+        exported_attachment_ids.insert(row.upload_id.clone());
         ebill_attachments.push(EbillAttachment {
             id: row.upload_id.clone(),
             name: row.name.clone(),
@@ -229,7 +235,12 @@ fn export_ebill_to_file(
                 })
                 .collect(),
             note: b.note.clone(),
-            attachments: b.attachments.iter().map(|a| a.id.clone()).collect(),
+            attachments: b
+                .attachments
+                .iter()
+                .map(|a| a.id.clone())
+                .filter(|id| exported_attachment_ids.contains(id))
+                .collect(),
             created_by: b.created_by.clone(),
             created_at: b.created_at,
             updated_at: b.updated_at,
@@ -245,7 +256,12 @@ fn export_ebill_to_file(
             amount: s.amount,
             date: s.date.clone(),
             note: s.note.clone(),
-            attachments: s.attachments.iter().map(|a| a.id.clone()).collect(),
+            attachments: s
+                .attachments
+                .iter()
+                .map(|a| a.id.clone())
+                .filter(|id| exported_attachment_ids.contains(id))
+                .collect(),
             created_by: s.created_by.clone(),
             created_at: s.created_at,
             updated_at: s.updated_at,
@@ -573,7 +589,9 @@ pub fn parse_ebill_archive(path: &Path) -> ApiResult<ParsedEbill> {
 
 fn target_ledgers_for(conn: &Connection, user_id: &str) -> ApiResult<Vec<TargetLedgerInfo>> {
     let mut stmt = conn.prepare(
-        "SELECT l.id, l.name, l.updated_at FROM ledgers l WHERE l.created_by = ?1 ORDER BY l.updated_at DESC",
+        "SELECT l.id, l.name, l.updated_at FROM ledgers l
+         JOIN ledger_members lm ON lm.ledger_id = l.id AND lm.role = 'owner'
+         WHERE lm.user_id = ?1 ORDER BY l.updated_at DESC",
     )?;
     let rows = stmt
         .query_map(params![user_id], |r| {
@@ -705,8 +723,8 @@ pub async fn import_plan(
     let mut effective_target_id: Option<String> = None;
     if mode != "new" {
         if let Some(target_id) = &target_id_param {
-            let existing = get_ledger_row(&conn, target_id)?;
-            if existing.created_by.as_deref() != Some(user.id.as_str()) {
+            let _existing = get_ledger_row(&conn, target_id)?;
+            if !is_ledger_owner(&conn, target_id, &user.id)? {
                 return Err(ApiError::new(
                     400,
                     "FORBIDDEN",

@@ -35,7 +35,10 @@ const message = useMessage()
 const ledger = computed(() => store.getLedger(String(route.params.id ?? '')))
 const ledgerId = computed(() => String(route.params.id ?? ''))
 const canWrite = computed(() =>
-  permissionsFor(ledger.value, auth.user?.id, auth.isAdmin).canWrite,
+  permissionsFor(ledger.value, auth.user?.id).canWrite,
+)
+const canManageAttachments = computed(() =>
+  permissionsFor(ledger.value, auth.user?.id).canManageAttachments,
 )
 
 const folders = ref<AttachmentFolder[]>([])
@@ -167,6 +170,7 @@ function readAsDataURL(file: File): Promise<string> {
 }
 
 async function uploadOne(raw: File, folderId: string | null) {
+  if (!canWrite.value) return
   try {
     const data = await readAsDataURL(raw)
     const result = await uploadLedgerAttachment(ledgerId.value, {
@@ -289,7 +293,8 @@ async function processDropItems(items: DropUploadItem[]) {
   const folderCache = new Map<string, string>()
   for (const item of items) {
     let targetFolderId: string | null = currentFolderId.value
-    if (item.folderName) {
+    // 拖入文件夹自动建目录属于附件管理操作；无管理权限时把文件上传到当前目录
+    if (item.folderName && canManageAttachments.value) {
       try {
         targetFolderId = await ensureFolderForDrop(item.folderName, folderCache)
       } catch (error) {
@@ -346,14 +351,14 @@ function onDrop(event: DragEvent) {
 // ---------- 文件夹操作 ----------
 
 function openNewFolder() {
-  if (!canWrite.value) return
+  if (!canManageAttachments.value) return
   folderEditing.value = null
   folderName.value = ''
   folderModalVisible.value = true
 }
 
 function openRenameFolder(folder: AttachmentFolder) {
-  if (!canWrite.value) return
+  if (!canManageAttachments.value) return
   folderEditing.value = folder
   folderName.value = folder.name
   folderModalVisible.value = true
@@ -390,7 +395,7 @@ async function submitFolder() {
 }
 
 function confirmDeleteFolder(folder: AttachmentFolder) {
-  if (!canWrite.value) return
+  if (!canManageAttachments.value) return
   dialog.warning({
     title: t('attachments.deleteFolder'),
     content: t('attachments.deleteFolderConfirm', { name: folder.name }),
@@ -448,7 +453,7 @@ function fileMenu(): DropdownOption[] {
 }
 
 function openRenameAttachment(attachment: LedgerAttachment) {
-  if (!canWrite.value) return
+  if (!canManageAttachments.value) return
   renameTarget.value = attachment
   renameValue.value = attachment.name
   renamingVisible.value = true
@@ -484,7 +489,7 @@ async function moveAttachment(attachment: LedgerAttachment, folderId: string | n
 }
 
 function onAttachmentDragStart(event: DragEvent, attachment: LedgerAttachment) {
-  if (!canWrite.value || !event.dataTransfer) {
+  if (!canManageAttachments.value || !event.dataTransfer) {
     event.preventDefault()
     return
   }
@@ -500,7 +505,7 @@ function onAttachmentDragEnd() {
 }
 
 function onFolderDragOver(event: DragEvent, folder: AttachmentFolder) {
-  if (!canWrite.value) return
+  if (!canManageAttachments.value) return
   const types = Array.from(event.dataTransfer?.types ?? [])
   if (
     !draggingAttachmentId.value &&
@@ -523,7 +528,7 @@ function onFolderDragLeave(event: DragEvent, folder: AttachmentFolder) {
 }
 
 function onFolderDrop(event: DragEvent, folder: AttachmentFolder) {
-  if (!canWrite.value) return
+  if (!canManageAttachments.value) return
   event.preventDefault()
   event.stopPropagation()
   const attachmentId =
@@ -538,7 +543,7 @@ function onFolderDrop(event: DragEvent, folder: AttachmentFolder) {
 }
 
 function confirmDeleteAttachment(attachment: LedgerAttachment) {
-  if (!canWrite.value) return
+  if (!canManageAttachments.value) return
   const usage =
     attachment.usageCount > 0
       ? t('attachments.deleteUsage', { n: attachment.usageCount })
@@ -616,7 +621,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
             :placeholder="t('attachments.searchPh')"
           />
           <n-button
-            v-if="canWrite"
+            v-if="canManageAttachments"
             size="small"
             secondary
             @click="openNewFolder"
@@ -680,7 +685,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
                   <n-el tag="span" class="file-name" :title="folder.name">
                     {{ folder.name }}
                   </n-el>
-                  <n-el v-if="canWrite" class="file-menu" @click.stop>
+                  <n-el v-if="canManageAttachments" class="file-menu" @click.stop>
                     <n-dropdown
                       trigger="click"
                       placement="bottom-end"
@@ -708,7 +713,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
             class="file-card"
             :class="{ 'is-dragging': draggingAttachmentId === attachment.id }"
             content-style="padding: 0;"
-            :draggable="canWrite"
+            :draggable="canManageAttachments"
             @dragstart="onAttachmentDragStart($event, attachment)"
             @dragend="onAttachmentDragEnd"
           >
@@ -738,7 +743,7 @@ function onFileMenu(key: string, attachment: LedgerAttachment) {
                 <n-el tag="span" class="file-name" :title="attachment.name">
                   {{ attachment.name }}
                 </n-el>
-                <n-el v-if="canWrite" class="file-menu">
+                <n-el v-if="canManageAttachments" class="file-menu">
                   <n-dropdown
                     trigger="click"
                     placement="bottom-end"

@@ -95,8 +95,8 @@ pub fn import_ebill(
             .as_deref()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| fail("INVALID_TARGET_LEDGER", "请选择目标账本"))?;
-        let existing = get_ledger_row(&conn, target_id)?;
-        if existing.created_by.as_deref() != Some(options.user_id.as_str()) {
+        let _existing = get_ledger_row(&conn, target_id)?;
+        if !is_ledger_owner(&conn, target_id, &options.user_id)? {
             return Err(ApiError::new(
                 400,
                 "FORBIDDEN",

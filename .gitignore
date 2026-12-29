@@ -1,39 +1,51 @@
 # ── EikaBill .gitignore ─────────────────────────────────────────────
+# 仓库布局：根 Rust crate（src/ tests/ migrations/ target/）+ web/ 前端 + docs/ 文档
+# 运行时数据默认在 data/（旧布局遗留的 server/data/、client/ 一并忽略）
 
-# 环境变量（.env.example 入库，其余 .env* 不入库）
+# ── 环境变量 ──
 .env
 .env.*
 !.env.example
 
-# Rust 构建产物
+# ── Rust 构建产物 ──
 /target/
 
-# 前端依赖与构建产物（web/dist 由 npm run build 生成，后端 build.rs 编译期内嵌）
+# ── 前端依赖与构建产物（web/dist 由 npm run build 生成，后端 build.rs 编译期内嵌） ──
 node_modules/
-web/dist/
+/web/dist/
 *.tsbuildinfo
 
-# 运行时数据（默认 DATA_DIR=data；容器内 /data）
+# ── 运行时数据（SQLite / 附件 / 导出临时文件，绝不入库） ──
 /data/
+/uploads/
 *.db
 *.db-shm
 *.db-wal
-
-# 账本导出文件（可能包含个人数据）
+*.sqlite
+*.sqlite3
 *.ebill
 
-# 日志
+# ── 旧仓库布局遗留目录（仅本地保留，不参与版本管理） ──
+/client/
+/server/
+
+# ── 日志 ──
 *.log
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
-# 工具临时文件
+# ── 工具临时文件 ──
 .zcode/
 .workbuddy/
 
-# 编辑器 / 系统文件
+# ── 编辑器 / 系统文件 ──
 .vscode/
 .idea/
 *.swp
+*.swo
 *~
 .DS_Store
 Thumbs.db
+desktop.ini

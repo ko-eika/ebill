@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useMessage, type FormInst, type FormRules, type SelectOption } from 'naive-ui'
 import AttachmentField from './AttachmentField.vue'
 import {
+  permissionsFor,
   type BillAttachment,
   type Ledger,
   type Settlement,
@@ -42,6 +43,12 @@ const form = reactive({
   attachments: [] as BillAttachment[],
 })
 
+const canUploadAttachments = computed(
+  () => permissionsFor(props.ledger, auth.user?.id).canWrite,
+)
+const canManageAttachments = computed(() =>
+  permissionsFor(props.ledger, auth.user?.id).canManageAttachments,
+)
 const isEdit = computed(() => props.settlement !== null)
 const title = computed(() =>
   isEdit.value ? t('settlements.editTitle') : t('settlements.createTitle'),
@@ -247,7 +254,7 @@ async function handleSubmit() {
       </n-form-item>
 
       <n-form-item :label="t('settlements.attachments')">
-        <AttachmentField v-model="form.attachments" :ledger-id="ledger.id" @uploading="uploading = $event" />
+        <AttachmentField v-model="form.attachments" :ledger-id="ledger.id" :can-upload="canUploadAttachments" :can-manage-attachments="canManageAttachments" @uploading="uploading = $event" />
       </n-form-item>
     </n-form>
 
