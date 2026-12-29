@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use rusqlite::{params, OptionalExtension};
 use serde_json::json;
 
-use crate::ebill_plan::{build_import_plan, ImportPlan, PlanInput, PlanItem, TargetLedgerInfo};
-use crate::ebill_types::*;
+use super::plan::{build_import_plan, ImportPlan, PlanInput, PlanItem, TargetLedgerInfo};
+use super::types::*;
 use crate::error::{ApiError, ApiResult};
-use crate::ledgers_data::*;
+use crate::ledgers::data::*;
 use crate::models::*;
 use crate::state::AppState;
 use crate::util::{normalize_key, now_ms, parse_json_array, to_cents};
@@ -23,7 +23,7 @@ pub struct EbillImportOptions {
 }
 
 #[derive(Debug, Clone)]
-struct ExistingUpload {
+pub(crate) struct ExistingUpload {
     id: String,
     name: String,
     folder_id: Option<String>,
@@ -35,11 +35,15 @@ struct ExistingUpload {
     path: String,
 }
 
-fn fail(code: &str, message: impl Into<String>) -> ApiError {
+pub(crate) fn fail(code: &str, message: impl Into<String>) -> ApiError {
     ApiError::new(400, code, message)
 }
 
-fn incoming_item<'a>(plan: &'a ImportPlan, section: &str, index: usize) -> Option<&'a PlanItem> {
+pub(crate) fn incoming_item<'a>(
+    plan: &'a ImportPlan,
+    section: &str,
+    index: usize,
+) -> Option<&'a PlanItem> {
     let items = match section {
         "bills" => &plan.sections.bills,
         "settlements" => &plan.sections.settlements,
@@ -53,14 +57,14 @@ fn incoming_item<'a>(plan: &'a ImportPlan, section: &str, index: usize) -> Optio
     items.iter().find(|i| i.key == key)
 }
 
-fn parse_attachment_ids(raw: Option<&str>) -> Vec<String> {
+pub(crate) fn parse_attachment_ids(raw: Option<&str>) -> Vec<String> {
     parse_json_array::<serde_json::Value>(raw)
         .iter()
         .filter_map(|v| v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()))
         .collect()
 }
 
-fn existing_id_of(item: &PlanItem) -> Option<String> {
+pub(crate) fn existing_id_of(item: &PlanItem) -> Option<String> {
     item.existing
         .as_ref()
         .and_then(|v| v.get("id"))

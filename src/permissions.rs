@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 
 use crate::error::{ApiError, ApiResult};
-use crate::ledgers_data::{find_member_by_user_id, get_ledger_row};
+use crate::ledgers::data::{find_member_by_user_id, get_ledger_row};
 use crate::models::{LedgerRow, MemberRow, PublicUser};
 
 #[derive(Debug, Clone)]

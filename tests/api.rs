@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
-use eikabill_server::app::create_app;
+use eikabill_server::api::create_app;
 use eikabill_server::auth::LoginLimiter;
 use eikabill_server::db::open_db;
 use eikabill_server::snowflake::SnowflakeGen;

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::ebill_types::*;
+use super::types::*;
 use crate::models::{BillJson, LedgerJson, MemberJson, SettlementJson};
 use crate::util::{normalize_key, to_cents};
 
@@ -106,7 +106,7 @@ pub struct PlanInput<'a> {
     pub decisions: Option<&'a ImportDecisions>,
 }
 
-fn json_equal(a: &Value, b: &Value) -> bool {
+pub(crate) fn json_equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Null, Value::Null) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
@@ -126,9 +126,9 @@ fn json_equal(a: &Value, b: &Value) -> bool {
     }
 }
 
-const IGNORED_DIFF_FIELDS: [&str; 4] = ["id", "boundUser", "createdByName", "createdBy"];
+pub(crate) const IGNORED_DIFF_FIELDS: [&str; 4] = ["id", "boundUser", "createdByName", "createdBy"];
 
-fn diff_fields_of(existing: Option<&Value>, incoming: Option<&Value>) -> Vec<String> {
+pub(crate) fn diff_fields_of(existing: Option<&Value>, incoming: Option<&Value>) -> Vec<String> {
     let (Some(e), Some(i)) = (existing, incoming) else {
         return Vec::new();
     };
@@ -155,7 +155,7 @@ fn diff_fields_of(existing: Option<&Value>, incoming: Option<&Value>) -> Vec<Str
     fields
 }
 
-fn bill_key(b: &EbillBill) -> String {
+pub(crate) fn bill_key(b: &EbillBill) -> String {
     format!(
         "{}|{}|{}",
         normalize_key(&b.date),
@@ -164,7 +164,7 @@ fn bill_key(b: &EbillBill) -> String {
     )
 }
 
-fn settlement_key(s: &EbillSettlement, names: &dyn Fn(&str) -> String) -> String {
+pub(crate) fn settlement_key(s: &EbillSettlement, names: &dyn Fn(&str) -> String) -> String {
     format!(
         "{}|{}|{}|{}",
         normalize_key(&s.date),
@@ -174,9 +174,9 @@ fn settlement_key(s: &EbillSettlement, names: &dyn Fn(&str) -> String) -> String
     )
 }
 
-type CategoryLookup<'a> = &'a dyn Fn(&str) -> Option<(String, Option<String>)>;
+pub(crate) type CategoryLookup<'a> = &'a dyn Fn(&str) -> Option<(String, Option<String>)>;
 
-fn category_path(id: &str, lookup: CategoryLookup<'_>) -> String {
+pub(crate) fn category_path(id: &str, lookup: CategoryLookup<'_>) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut cursor: Option<String> = Some(id.to_string());
     let mut seen: HashSet<String> = HashSet::new();
@@ -195,7 +195,7 @@ fn category_path(id: &str, lookup: CategoryLookup<'_>) -> String {
     parts.join("\u{0}")
 }
 
-fn bill_summary(
+pub(crate) fn bill_summary(
     b: &EbillBill,
     names: &dyn Fn(&str) -> String,
     attachment_names: &dyn Fn(&[String]) -> String,
@@ -232,7 +232,7 @@ fn bill_summary(
     })
 }
 
-fn settlement_summary(
+pub(crate) fn settlement_summary(
     s: &EbillSettlement,
     names: &dyn Fn(&str) -> String,
     attachment_names: &dyn Fn(&[String]) -> String,
@@ -251,7 +251,7 @@ fn settlement_summary(
     })
 }
 
-fn count_from_ledger(ledger: &LedgerJson) -> EntityCount {
+pub(crate) fn count_from_ledger(ledger: &LedgerJson) -> EntityCount {
     let attachments: i64 = ledger
         .bills
         .iter()
@@ -273,7 +273,7 @@ fn count_from_ledger(ledger: &LedgerJson) -> EntityCount {
     }
 }
 
-fn convert_bill_json(b: &BillJson) -> EbillBill {
+pub(crate) fn convert_bill_json(b: &BillJson) -> EbillBill {
     EbillBill {
         id: b.id.clone(),
         title: b.title.clone(),
@@ -306,7 +306,7 @@ fn convert_bill_json(b: &BillJson) -> EbillBill {
     }
 }
 
-fn convert_settlement_json(s: &SettlementJson) -> EbillSettlement {
+pub(crate) fn convert_settlement_json(s: &SettlementJson) -> EbillSettlement {
     EbillSettlement {
         id: s.id.clone(),
         from_member_id: s.from_member_id.clone(),

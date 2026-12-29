@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "eikabill-server"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "argon2",
  "axum",

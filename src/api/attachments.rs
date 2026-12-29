@@ -1,172 +1,49 @@
-use std::collections::HashMap;
+//! 附件库与上传文件 HTTP 处理器（`/api/ledgers/{id}/attachments*`、`/api/uploads*`）。
+
 use std::path::PathBuf;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::Extension;
-use base64::Engine as _;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::*;
 use serde::Deserialize;
 use serde_json::json;
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{json_response, AuthUser};
+use super::json_response;
+use crate::attachments::*;
+use crate::auth::*;
 use crate::error::{ApiError, ApiResult};
-use crate::ledgers_data::*;
+use crate::ledgers::data::*;
 use crate::models::*;
-use crate::permissions::{assert_permission, require_ledger_read};
+use crate::permissions::*;
 use crate::state::AppState;
-use crate::util::{now_ms, parse_json_array, sha256_hex};
-use crate::validation::{
-    check_len, parse_json, trim_required, validate_id, AttachmentRef, Nullable,
-};
-
-const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
-
-fn decode_upload_data(data: &str) -> ApiResult<Vec<u8>> {
-    let base64_str = if data.starts_with("data:") {
-        match data.find(";base64,") {
-            Some(idx) => &data[idx + 8..],
-            None => data,
-        }
-    } else {
-        data
-    };
-    let cleaned: String = base64_str.chars().filter(|c| !c.is_whitespace()).collect();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(cleaned.as_bytes())
-        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(cleaned.as_bytes()))
-        .map_err(|_| ApiError::new(400, "INVALID_FILE", "文件内容不合法"))?;
-    if bytes.is_empty() {
-        return Err(ApiError::new(400, "INVALID_FILE", "文件内容为空"));
-    }
-    if bytes.len() > MAX_UPLOAD_BYTES {
-        return Err(ApiError::new(
-            413,
-            "FILE_TOO_LARGE",
-            "文件过大（最大 10MB）",
-        ));
-    }
-    Ok(bytes)
-}
-
-fn attachment_to_json(
-    row: &LedgerAttachmentRow,
-    usage_count: i64,
-    base_path: &str,
-) -> serde_json::Value {
-    json!({
-        "id": row.upload_id,
-        "name": row.name,
-        "size": row.upload_size,
-        "type": row.upload_type,
-        "url": crate::config::upload_url(base_path, &row.upload_id),
-        "folderId": row.folder_id,
-        "createdAt": row.created_at,
-        "updatedAt": row.updated_at,
-        "usageCount": usage_count,
-    })
-}
-
-fn folder_to_json(id: &str, name: &str, created_at: i64) -> serde_json::Value {
-    json!({ "id": id, "name": name, "createdAt": created_at })
-}
-
-#[derive(Debug, Clone)]
-struct FolderRow {
-    id: String,
-    name: String,
-    created_at: i64,
-}
-
-fn get_folder_row(
-    conn: &rusqlite::Connection,
-    ledger_id: &str,
-    folder_id: &str,
-) -> ApiResult<FolderRow> {
-    conn.query_row(
-        "SELECT id, name, created_at FROM ledger_attachment_folders WHERE ledger_id = ?1 AND id = ?2",
-        params![ledger_id, folder_id],
-        |r| {
-            Ok(FolderRow {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                created_at: r.get(2)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or_else(|| ApiError::not_found("FOLDER_NOT_FOUND", "文件夹不存在"))
-}
-
-fn get_attachment_joined(
-    conn: &rusqlite::Connection,
-    ledger_id: &str,
-    attachment_id: &str,
-) -> ApiResult<LedgerAttachmentRow> {
-    get_ledger_attachment_with_upload(conn, ledger_id, attachment_id)?
-        .ok_or_else(|| ApiError::not_found("ATTACHMENT_NOT_FOUND", "附件不存在"))
-}
-
-fn usage_counts_of(
-    conn: &rusqlite::Connection,
-    ledger_id: &str,
-) -> ApiResult<HashMap<String, i64>> {
-    let mut counts: HashMap<String, i64> = HashMap::new();
-    for table in ["bills", "settlements"] {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT attachments FROM {table} WHERE ledger_id = ?1"
-        ))?;
-        let rows = stmt.query_map(params![ledger_id], |r| r.get::<_, String>(0))?;
-        for row in rows {
-            let raw = row?;
-            let items = parse_json_array::<serde_json::Value>(Some(&raw));
-            for item in items {
-                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-                    *counts.entry(id.to_string()).or_insert(0) += 1;
-                }
-            }
-        }
-    }
-    Ok(counts)
-}
-
-fn usage_count_of(
-    conn: &rusqlite::Connection,
-    ledger_id: &str,
-    attachment_id: &str,
-) -> ApiResult<i64> {
-    Ok(usage_counts_of(conn, ledger_id)?
-        .get(attachment_id)
-        .copied()
-        .unwrap_or(0))
-}
-
-// ---------- 请求结构 ----------
+use crate::util::*;
+use crate::validation::*;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AttachmentUploadReq {
-    name: String,
+pub(crate) struct AttachmentUploadReq {
+    pub(crate) name: String,
     #[serde(rename = "type")]
-    mime_type: Option<String>,
-    data: String,
-    folder_id: Option<String>,
+    pub(crate) mime_type: Option<String>,
+    pub(crate) data: String,
+    pub(crate) folder_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AttachmentUpdateReq {
-    name: Option<String>,
+pub(crate) struct AttachmentUpdateReq {
+    pub(crate) name: Option<String>,
     #[serde(default)]
-    folder_id: Nullable<String>,
+    pub(crate) folder_id: Nullable<String>,
 }
 
 #[derive(Deserialize)]
-struct FolderReq {
-    name: String,
+pub(crate) struct FolderReq {
+    pub(crate) name: String,
 }
 
 // ---------- 附件库 ----------
@@ -594,11 +471,11 @@ pub async fn delete_folder(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct LegacyUploadReq {
-    name: String,
+pub(crate) struct LegacyUploadReq {
+    pub(crate) name: String,
     #[serde(rename = "type")]
-    mime_type: Option<String>,
-    data: String,
+    pub(crate) mime_type: Option<String>,
+    pub(crate) data: String,
 }
 
 pub async fn legacy_upload(
@@ -736,9 +613,4 @@ pub async fn get_upload(
         header::HeaderValue::from_static("SAMEORIGIN"),
     );
     Ok(response)
-}
-
-#[allow(dead_code)]
-fn _unused(_: AttachmentRef) -> Response {
-    ApiError::internal().into_response()
 }

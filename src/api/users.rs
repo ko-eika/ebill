@@ -1,45 +1,20 @@
+//! 用户管理 HTTP 处理器（`/api/users/*`）；除 `/users/directory` 外均需管理员。
+
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::Extension;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::params;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::auth::{hash_password, map_user_row_full, AuthUser};
+use crate::auth::*;
 use crate::error::{ApiError, ApiResult};
-use crate::models::{PublicUser, UserRow};
+use crate::models::PublicUser;
 use crate::state::AppState;
-use crate::util::{now_ms, sha256_hex};
-use crate::validation::{
-    check_len, parse_json, validate_display_name, validate_id, validate_password, validate_role,
-    validate_username,
-};
-
-fn get_user_row(conn: &Connection, id: &str) -> ApiResult<UserRow> {
-    conn.query_row(
-        "SELECT * FROM users WHERE id = ?1",
-        params![id],
-        map_user_row_full,
-    )
-    .optional()?
-    .ok_or_else(|| ApiError::not_found("USER_NOT_FOUND", "用户不存在"))
-}
-
-fn count_active_admins(conn: &Connection) -> ApiResult<i64> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1",
-        [],
-        |r| r.get(0),
-    )?)
-}
-
-fn is_unique_violation(err: &rusqlite::Error) -> bool {
-    match err {
-        rusqlite::Error::SqliteFailure(e, _) => e.code == rusqlite::ErrorCode::ConstraintViolation,
-        _ => false,
-    }
-}
+use crate::users::*;
+use crate::util::now_ms;
+use crate::validation::*;
 
 pub async fn directory(
     State(state): State<AppState>,
@@ -59,11 +34,7 @@ pub async fn directory(
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(crate::auth::json_response(
-        200,
-        &json!({ "users": rows }),
-        None,
-    ))
+    Ok(super::json_response(200, &json!({ "users": rows }), None))
 }
 
 pub async fn list_users(
@@ -79,20 +50,16 @@ pub async fn list_users(
         .iter()
         .map(|u| u.to_public())
         .collect();
-    Ok(crate::auth::json_response(
-        200,
-        &json!({ "users": rows }),
-        None,
-    ))
+    Ok(super::json_response(200, &json!({ "users": rows }), None))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateUserReq {
-    username: String,
-    display_name: Option<String>,
-    password: String,
-    role: Option<String>,
+pub(crate) struct CreateUserReq {
+    pub(crate) username: String,
+    pub(crate) display_name: Option<String>,
+    pub(crate) password: String,
+    pub(crate) role: Option<String>,
 }
 
 pub async fn create_user(
@@ -128,7 +95,7 @@ pub async fn create_user(
         return Err(err.into());
     }
     let user = get_user_row(&conn, &id)?;
-    Ok(crate::auth::json_response(
+    Ok(super::json_response(
         201,
         &json!({ "user": user.to_public() }),
         None,
@@ -137,10 +104,10 @@ pub async fn create_user(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UpdateUserReq {
-    display_name: Option<String>,
-    role: Option<String>,
-    is_active: Option<bool>,
+pub(crate) struct UpdateUserReq {
+    pub(crate) display_name: Option<String>,
+    pub(crate) role: Option<String>,
+    pub(crate) is_active: Option<bool>,
 }
 
 pub async fn update_user(
@@ -210,7 +177,7 @@ pub async fn update_user(
         conn.execute("DELETE FROM sessions WHERE user_id = ?1", params![id])?;
     }
     let updated = get_user_row(&conn, &id)?;
-    Ok(crate::auth::json_response(
+    Ok(super::json_response(
         200,
         &json!({ "user": updated.to_public() }),
         None,
@@ -218,8 +185,8 @@ pub async fn update_user(
 }
 
 #[derive(Deserialize)]
-struct ResetPasswordReq {
-    password: String,
+pub(crate) struct ResetPasswordReq {
+    pub(crate) password: String,
 }
 
 pub async fn reset_password(
@@ -246,11 +213,7 @@ pub async fn reset_password(
         params![password_hash, id],
     )?;
     conn.execute("DELETE FROM sessions WHERE user_id = ?1", params![id])?;
-    Ok(crate::auth::json_response(
-        200,
-        &json!({ "ok": true }),
-        None,
-    ))
+    Ok(super::json_response(200, &json!({ "ok": true }), None))
 }
 
 pub async fn delete_user(
@@ -270,16 +233,5 @@ pub async fn delete_user(
     let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
     get_user_row(&conn, &id)?;
     conn.execute("DELETE FROM users WHERE id = ?1", params![id])?;
-    Ok(crate::auth::json_response(
-        200,
-        &json!({ "ok": true }),
-        None,
-    ))
-}
-
-#[allow(dead_code)]
-fn _unused(_: &str) -> String {
-    let _ = check_len("", "", 0, 0, "", "");
-    let _ = sha256_hex(b"");
-    String::new()
+    Ok(super::json_response(200, &json!({ "ok": true }), None))
 }

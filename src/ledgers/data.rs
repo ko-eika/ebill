@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -523,6 +523,3 @@ pub fn build_ledger_json(
 pub fn attachment_mime(row: &LedgerAttachmentRow) -> String {
     row.upload_type.clone()
 }
-
-#[allow(dead_code)]
-fn _unused(_m: HashMap<String, String>) {}

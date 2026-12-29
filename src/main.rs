@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use eikabill_server::{app, config, db, snowflake::SnowflakeGen, state::AppState};
+use eikabill_server::{api, config, db, snowflake::SnowflakeGen, state::AppState};
 use tracing_subscriber::EnvFilter;
 
 fn init_tracing() {
@@ -60,7 +60,7 @@ async fn main() {
         base_path: Arc::new(base_path),
         login_limiter: Arc::new(eikabill_server::auth::LoginLimiter::new()),
     };
-    let router = app::create_app(state);
+    let router = api::create_app(state);
     let addr = format!("0.0.0.0:{port}");
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(l) => l,

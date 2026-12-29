@@ -92,14 +92,14 @@ cargo clippy --all-targets && cargo fmt --all -- --check
 | `web/scripts/api-parity.mjs` | 108 项 API 一致性回归脚本（`npm run test:parity`） |
 | `build.rs` | 构建期内嵌 `web/dist` |
 | `migrations/` | 编号 SQL 迁移（`0001_baseline_v9.sql` 为 v9 基线；后续追加 `0002_*.sql` 并在 `src/db.rs` 的 `MIGRATIONS` 登记） |
-| `src/app.rs` | 路由装配：按 `BASE_PATH` 挂载 `/api` 接口与内嵌前端、注入 `<base href>`、根路径保留 `/api/health` |
-| `src/config.rs` | 启动配置：`BASE_PATH` 读取与规范化（默认 `/ebill`，`/` 为根路径） |
-| `src/auth.rs` `users.rs` | 认证、会话、用户管理 |
-| `src/ledgers_data.rs` `ledgers_routes.rs` | 账本 / 成员 / 分类 / 账目 / 结算 |
-| `src/attachments.rs` | 附件上传、存储、附件库 |
-| `src/ebill*.rs` | `.ebill` 导出、导入、差异计划 |
-| `src/db.rs` `snowflake.rs` `embedded.rs` | SQLite 初始化与迁移、雪花 ID、内嵌资源 |
-| `src/error.rs` `validation.rs` `permissions.rs` | 错误信封、校验、权限判定 |
+| `src/api/` | HTTP 层：`mod.rs` 路由装配（按 `BASE_PATH` 挂载 `/api` 与内嵌前端）与全局中间件、`static_assets.rs` 静态资源与 `<base href>` 注入；处理器按资源拆 `auth.rs` / `users.rs` / `ledgers.rs` / `attachments.rs` / `ebill.rs` / `ai.rs` |
+| `src/auth/` | 认证领域：argon2id 密码哈希（兼容旧 scrypt 登录后升级）、会话、CSRF、登录限速 |
+| `src/users/` | 用户领域：用户行映射与查询辅助 |
+| `src/ledgers/` | 账本领域：`data.rs` 数据访问、`rules.rs` 账目/转账输入校验与字段组装 |
+| `src/attachments/` | 附件领域：上传解码、附件/文件夹行查询与引用计数 |
+| `src/ebill/` | `.ebill` 交换：`types.rs` 类型、`archive.rs` 归档解析、`export.rs` 导出、`plan.rs` 差异计划、`import.rs` 导入 |
+| `src/ai/` | AI 领域：`client.rs` OpenAI 兼容客户端、`models.rs` 模型配置/共享/默认偏好、`context.rs` 对话上下文、`prompt.rs` 提示词、`tools.rs` 工具集、`chat.rs` 对话循环 |
+| `src/{config,db,error,state,models,permissions,validation,util,snowflake,embedded}.rs` | 公共基础：启动配置、SQLite 与迁移、错误信封、应用状态、数据模型、权限、校验、工具、雪花 ID、内嵌资源 |
 | `docs/` | 见「先读什么」；历史快照在 `docs/archive/` |
 
 ## 高频踩坑

@@ -40,6 +40,7 @@
 ### 仓库结构
 
 - **现状（统一布局，2026-12-28 已迁移）**：根目录 Rust crate（`Cargo.toml` / `build.rs` / `src/` / `migrations/` / `tests/`）+ `web/` 前端（含 `web/package.json`、`web/package-lock.json` 与 `web/scripts/api-parity.mjs`）+ 统一 `docs/`，与 FrpCert 一致；根目录无 npm 工程。
+- **后端模块结构（2026-12-29 重构，`v0.7.1` 发布）**：`src/` 顶层只留 `main.rs` / `lib.rs` 与公共基础（`config` / `db` / `error` / `state` / `models` / `permissions` / `validation` / `util` / `snowflake` / `embedded`）；HTTP 层集中在 `api/`（`mod.rs` 路由与中间件、`static_assets.rs`、处理器 `auth` / `users` / `ledgers` / `attachments` / `ebill` / `ai`）；领域按目录聚合：`auth/`、`users/`、`ledgers/{data,rules}`、`attachments/`、`ebill/{types,archive,plan,import,export}`、`ai/{client,models,context,prompt,tools,chat}`。处理器只做参数提取 / 调领域 / 映射错误 / 返回 JSON，业务规则与 SQL 在领域模块。
 - 迁移细节与验证见 [PROGRESS.md](./PROGRESS.md)；`migrations/0001_baseline_v9.sql` 为 v9 基线，编号增量迁移器（EB-14）已于 2026-12-29 建立（`src/db.rs` 的 `MIGRATIONS` + `migrate()` + `schema_migrations` 记录表），后续结构变更一律追加 `migrations/NNNN_*.sql`。
 
 ## 3. 总体架构
@@ -117,8 +118,9 @@
 | `v0.5.2` | PDF 预览、导出与账本权限修复 | 上传文件读取响应改 `X-Frame-Options: SAMEORIGIN`；导出缺失附件跳过并清理引用、增加导出反馈；全局管理员不再默认访问账本、所有者最高权限、分类与附件敏感操作权限细化；适配 108 项 API 回归（PATCH，2026-12-29 已发布并部署 evo） |
 | `v0.6.0` | 增量迁移器、argon2id 密码升级与弹窗拆分 | 编号增量迁移器（`MIGRATIONS` + `schema_migrations`，EB-14）；argon2id 密码哈希并支持旧 scrypt 登录后渐升（EB-13）；`BillFormModal` / `ImportLedgerModal` 拆分子组件并补齐模板回调类型注解（MINOR，2026-12-29 已发布并部署 evo） |
 | `v0.7.0` | AI 模型管理与 AI 账单助手 | 模型管理页 `/ai/models`（私有/指定用户/公开可见性、密钥只写不读、连通性探针、默认模型）；账单助手 `/ai/assistant`（工具循环、草稿卡片确认后入账、小票/截图识图、图片压缩）；v10 迁移 `migrations/0002_ai.sql`（`ai_models` / `ai_model_shares` / `ai_user_prefs`）（MINOR，2026-12-29 已发布） |
+| `v0.7.1` | 后端模块化重构 | `src/` 整理为 `api/` HTTP 层（路由装配、中间件、静态资源、按资源处理器）+ 领域目录（`auth` / `users` / `ledgers` / `attachments` / `ebill` / `ai`）+ 顶层公共基础；拆分原 1550 行 `ai_chat.rs` 与 1405 行 `ledgers_routes.rs`、拆分 `ebill.rs`；清理死代码占位函数；行为零变更（PATCH，2026-12-29 已发布） |
 
-> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` → `v0.6.0` → `v0.7.0` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
+> 注：`master` 只保留每个正式里程碑的单条发布提交与附注标签（`v0.1.0` `23cb8af` → `v0.2.0` `b5e8d24` → `v0.3.0` `14ddc44` → `v0.4.0` → `v0.5.0` → `v0.6.0` → `v0.7.0` → `v0.7.1` 发布提交）；v0.1.0 周期的 alpha/beta 过程提交已合并，不再保留在 master；预发布只在 `preview`。版本级别（大 / 小 / 修订）判定见 `CONTRIBUTING.md` §0。
 
 ### v0.5.0 交付说明（安全基线与工程门禁，2026-12-29 已发布）
 
@@ -138,6 +140,10 @@
 3. **草稿记账**：模型调用 `suggest_bill_draft` 返回结构化草稿卡片（标题、金额、日期、分类、付款人、承担明细、备注），助手**不直接写库**；用户点「确认记账」打开标准 `BillFormModal`（预填）核对后保存入账，卡片标记「已记账」；可「忽略」。账本只读成员调用草稿工具会被拒绝。
 4. **小票 / 截图识别**：支持 `supportsVision` 的模型在对话中附带一张图片（前端压缩，≤8MB），识别后直接生成草稿卡片走同一确认流程。
 5. **验证**：`tests/ai.rs` 4 项集成测试（mock 上游）+ 本机 LM Studio `qwen/qwen3.5-9b` 实测（探针 8.9s、问账 14.0s、草稿 13.1s、小票识图 18.3s，浏览器端到端确认入账）。
+
+### 后端模块化重构（`v0.7.1` 已发布）
+
+`src/` 顶层只保留 `main.rs` / `lib.rs` 与公共基础（`config` / `db` / `error` / `state` / `models` / `permissions` / `validation` / `util` / `snowflake` / `embedded`）；HTTP 层集中在 `api/`（`mod.rs` 路由装配与全局中间件、`static_assets.rs`、处理器 `auth` / `users` / `ledgers` / `attachments` / `ebill` / `ai`）；领域按目录聚合：`auth/`、`users/`、`ledgers/{data,rules}`、`attachments/`、`ebill/{types,archive,plan,import,export}`、`ai/{client,models,context,prompt,tools,chat}`。处理器只做参数提取 → 调领域逻辑 → 映射错误 → 返回 JSON；行为与对外接口零变更，36 项 Rust 测试、clippy、fmt 与前端构建通过。
 
 后续可做（不阻塞首期）：多轮上下文持久化到账本；对话历史保存与检索；批量草稿确认；分类/成员记忆纠偏；更多工具（预算、趋势、导出报告）；流式输出；工具调用失败重试；`api-parity` 增补 AI 断言；云端模型服务实测；移动端助手体验打磨。
 

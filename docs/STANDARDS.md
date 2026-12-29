@@ -36,9 +36,13 @@ Dockerfile  deploy.sh  .env.example  .dockerignore  .gitignore  .cargo/config.to
 ## 2. 后端规范（Rust + axum + SQLite）
 
 ### 2.1 模块边界
-- 目前按领域分文件：`src/{app.rs, auth.rs, users.rs, ledgers_*.rs, attachments.rs, ebill*.rs, db.rs, embedded.rs, snowflake.rs, error.rs, state.rs, permissions.rs, validation.rs, …}`；新增功能遵循同样命名（文件 `snake_case`，资源复数）。
-- 【必须】处理器（`app.rs` / 领域路由模块）只做：提取参数 → 调领域逻辑 → 映射错误 → 返回 JSON；校验、权限、SQL 放领域模块，便于单测与后台任务复用。
-- 【必须】领域模块不依赖 axum 提取器类型；统一错误经 `ApiError`（`IntoResponse`）返回。
+- 目录结构（2026-12-29 重构，对齐工作区标准 `api/` + 领域模块）：`src/` 顶层只保留 `main.rs`、`lib.rs` 与公共基础模块（`config.rs`、`db.rs`、`error.rs`、`state.rs`、`models.rs`、`permissions.rs`、`validation.rs`、`util.rs`、`snowflake.rs`、`embedded.rs`）；其余按模块目录组织：
+  - `api/`（HTTP 层）：`mod.rs` 路由装配 / 全局中间件 / `create_app`、`static_assets.rs` 内嵌前端与 SPA 回退，处理器按资源拆 `auth.rs`、`users.rs`、`ledgers.rs`、`attachments.rs`、`ebill.rs`、`ai.rs`；
+  - 领域目录：`auth/`、`users/`、`ledgers/{data,rules}.rs`、`attachments/`、`ebill/{types,archive,plan,import,export}.rs`、`ai/{client,models,context,prompt,tools,chat}.rs`，各自 `mod.rs` 只做模块声明与模块级文档。
+- 命名：目录 `snake_case`，资源复数；文件 `snake_case`；结构体 `CamelCase`、函数 `snake_case`、常量 `SCREAMING_SNAKE_CASE`。单个文件超过约 1500 行或职责明显分裂时拆子模块（`ai/chat.rs` 由原 1550 行 `ai_chat.rs` 拆为 context/prompt/tools/chat）。
+- 【必须】处理器（`src/api/*.rs`）只做：提取参数 → 调领域逻辑 → 映射错误 → 返回 JSON；校验、权限、SQL 放领域模块，便于单测与后台任务复用。`api/mod.rs` 提供 `json_response` 等响应工具。
+- 【必须】领域模块不依赖 axum 提取器 / 响应类型（`State`、`Extension`、`Response` 等只出现在 `api/` 与 `error.rs` 的 `IntoResponse` 实现；`HeaderMap` 等 http 基础类型除外）；统一错误经 `ApiError`（`IntoResponse`）返回。
+- 【必须】跨模块使用的函数、结构体及被访问的字段标 `pub(crate)`（领域内部用 `pub(super)` 亦可），避免平铺文件时代的私有可见性假设。
 - 【必须】`AppState` 可克隆共享（内部 `Arc`），创建/router 纯装配，测试可直接构造。
 
 ### 2.2 错误与响应
