@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AiChatHistory: typeof import('./components/ai/AiChatHistory.vue')['default']
     AppSidebar: typeof import('./components/AppSidebar.vue')['default']
     AttachmentField: typeof import('./components/ledger/AttachmentField.vue')['default']
     AttachmentPickerModal: typeof import('./components/ledger/AttachmentPickerModal.vue')['default']
@@ -26,6 +27,7 @@ declare module 'vue' {
     ImportPlanWorkspace: typeof import('./components/ledger/ImportPlanWorkspace.vue')['default']
     LedgerFormModal: typeof import('./components/ledger/LedgerFormModal.vue')['default']
     LedgerStatsPanel: typeof import('./components/ledger/LedgerStatsPanel.vue')['default']
+    MarkdownMessage: typeof import('./components/ai/MarkdownMessage.vue')['default']
     MemberFormModal: typeof import('./components/ledger/MemberFormModal.vue')['default']
     MembersDrawer: typeof import('./components/ledger/MembersDrawer.vue')['default']
     ModelFormModal: typeof import('./components/ai/ModelFormModal.vue')['default']

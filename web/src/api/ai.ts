@@ -1,4 +1,5 @@
-import { http } from './http'
+import i18n from '@/i18n'
+import { basePath, getCsrfToken, http, notifyUnauthorized } from './http'
 
 /** 可见范围：仅自己 / 指定用户 / 所有人（供应商级别） */
 export type AiModelVisibility = 'private' | 'shared' | 'public'
@@ -193,6 +194,24 @@ export interface AiChatResponse {
   usage: AiUsage | null
 }
 
+/** 流式对话事件（SSE） */
+export type AiChatStreamEvent =
+  | { type: 'meta'; model: string; reasoningLevel?: string | null }
+  | { type: 'reasoning'; delta: string }
+  | { type: 'delta'; delta: string }
+  | { type: 'tool_start'; id: string; name: string }
+  | { type: 'tool_done'; id: string; name: string; ok: boolean }
+  | { type: 'card'; card: AiBillDraftCard }
+  | {
+      type: 'done'
+      reply: string
+      reasoning?: string
+      model: string
+      reasoningLevel?: string | null
+      usage: AiUsage | null
+    }
+  | { type: 'error'; code?: string; message: string }
+
 // ---------- 供应商 ----------
 
 export async function fetchAiProviders(): Promise<{ providers: AiProvider[] }> {
@@ -292,4 +311,104 @@ export async function chatAi(payload: AiChatRequest): Promise<AiChatResponse> {
     timeout: 180_000,
   })
   return data
+}
+
+interface StreamErrorBody {
+  error?: { code?: string; message?: string }
+}
+
+async function readStreamError(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as StreamErrorBody
+    if (body?.error?.message) return body.error.message
+  } catch {
+    // ignore invalid error body
+  }
+  return res.status === 401
+    ? i18n.global.t('common.errUnauthorized')
+    : i18n.global.t('common.errRequest')
+}
+
+/**
+ * 与 AI 助手流式对话：逐事件回调 `meta / reasoning / delta / tool_start / tool_done / card / done / error`。
+ * 通过 AbortSignal 可随时停止生成（服务端检测到断开后终止上游请求）。
+ */
+export async function chatAiStream(
+  payload: AiChatRequest,
+  options: {
+    signal?: AbortSignal
+    onEvent: (event: AiChatStreamEvent) => void
+  },
+): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  }
+  const csrf = getCsrfToken()
+  if (csrf) headers['X-CSRF-Token'] = csrf
+  const res = await fetch(`${basePath}/api/ai/chat/stream`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify(payload),
+    signal: options.signal,
+  })
+  if (res.status === 401) {
+    notifyUnauthorized()
+    throw new Error(await readStreamError(res))
+  }
+  if (!res.ok) {
+    throw new Error(await readStreamError(res))
+  }
+  if (!res.body) {
+    throw new Error(i18n.global.t('aiAssistant.errStreamEmpty'))
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  const consume = (raw: string) => {
+    const dataLines = raw
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).replace(/^ /, ''))
+    if (!dataLines.length) return
+    const data = dataLines.join('\n').trim()
+    if (!data || data === '[DONE]') return
+    let event: AiChatStreamEvent
+    try {
+      event = JSON.parse(data) as AiChatStreamEvent
+    } catch {
+      return
+    }
+    options.onEvent(event)
+    if (event.type === 'error') {
+      throw new Error(event.message || i18n.global.t('aiAssistant.errStreamFailed'))
+    }
+  }
+  const drain = () => {
+    for (;;) {
+      const lf = buffer.indexOf('\n\n')
+      const crlf = buffer.indexOf('\r\n\r\n')
+      if (lf < 0 && crlf < 0) return
+      const useLf = lf >= 0 && (crlf < 0 || lf < crlf)
+      const index = useLf ? lf : crlf
+      const length = useLf ? 2 : 4
+      const raw = buffer.slice(0, index)
+      buffer = buffer.slice(index + length)
+      consume(raw)
+    }
+  }
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      drain()
+    }
+    buffer += decoder.decode()
+    drain()
+    const tail = buffer.trim()
+    if (tail) consume(tail)
+  } finally {
+    reader.releaseLock()
+  }
 }

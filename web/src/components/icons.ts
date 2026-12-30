@@ -209,3 +209,31 @@ export const InfoIcon = icon([
   'M12 11v5',
   'M12 8h.01',
 ])
+
+/** 复制 */
+export const CopyIcon = icon([
+  'M9 9h11v11H9z',
+  'M5 15V5a1 1 0 0 1 1-1h9',
+])
+
+/** 完成 / 复制成功 */
+export const CheckIcon = icon(['M20 6 9 17l-5-5'])
+
+/** 停止生成 */
+export const StopIcon = icon(['M7 7h10v10H7z'])
+
+/** 对话历史 */
+export const HistoryIcon = icon([
+  'M3 12a9 9 0 1 0 3-6.7L3 8',
+  'M3 3v5h5',
+  'M12 7v5l3 2',
+])
+
+/** 搜索 */
+export const SearchIcon = icon([
+  'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
+  'M21 21l-4.35-4.35',
+])
+
+/** 回到底部 */
+export const ArrowDownIcon = icon(['M12 5v14', 'M19 12l-7 7-7-7'])

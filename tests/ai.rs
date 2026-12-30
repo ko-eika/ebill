@@ -252,6 +252,7 @@ struct MockState {
 struct MockInner {
     requests: Vec<RecordedRequest>,
     queue: VecDeque<(u16, Value)>,
+    sse_queue: VecDeque<(u16, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -266,12 +267,21 @@ impl MockState {
             inner: Arc::new(Mutex::new(MockInner {
                 requests: Vec::new(),
                 queue: VecDeque::new(),
+                sse_queue: VecDeque::new(),
             })),
         }
     }
 
     fn push_reply(&self, status: u16, body: Value) {
         self.inner.lock().unwrap().queue.push_back((status, body));
+    }
+
+    fn push_sse_reply(&self, status: u16, body: String) {
+        self.inner
+            .lock()
+            .unwrap()
+            .sse_queue
+            .push_back((status, body));
     }
 
     fn requests(&self) -> Vec<RecordedRequest> {
@@ -285,11 +295,30 @@ async fn mock_chat(State(state): State<MockState>, headers: HeaderMap, body: Byt
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let reply = {
+    let is_stream = parsed
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let sse_reply = {
         let mut inner = state.inner.lock().unwrap();
-        inner.requests.push(RecordedRequest { body: parsed, auth });
-        inner.queue.pop_front()
+        inner.requests.push(RecordedRequest {
+            body: parsed.clone(),
+            auth,
+        });
+        if is_stream {
+            inner.sse_queue.pop_front()
+        } else {
+            None
+        }
     };
+    if let Some((status, body)) = sse_reply {
+        return Response::builder()
+            .status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+            .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+            .body(Body::from(body))
+            .unwrap();
+    }
+    let reply = { state.inner.lock().unwrap().queue.pop_front() };
     match reply {
         Some((status, body)) => (
             StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
@@ -324,6 +353,15 @@ fn text_reply(content: &str) -> Value {
         "choices": [{ "index": 0, "message": { "role": "assistant", "content": content }, "finish_reason": "stop" }],
         "usage": { "prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18 }
     })
+}
+
+fn sse_reply(events: &[Value]) -> String {
+    let mut out = String::new();
+    for event in events {
+        out.push_str(&format!("data: {event}\n\n"));
+    }
+    out.push_str("data: [DONE]\n\n");
+    out
 }
 
 fn tool_reply(calls: Vec<(&str, &str, Value)>) -> Value {
@@ -1898,4 +1936,83 @@ async fn ai_chat_reasoning_mapping_input_types_and_context() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(parse(&body)["error"]["code"], "AI_PROVIDER_DISABLED");
     assert_eq!(mock.requests().len(), before);
+}
+
+#[tokio::test]
+async fn ai_chat_stream_emits_sse_deltas_reasoning_and_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = make_app(dir.path());
+    let (admin_cookie, admin_csrf, _) = setup_admin(&app).await;
+    let (base_url, mock) = start_mock().await;
+
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ledgers",
+        Some(json!({ "name": "流式账本", "description": "", "color": "#2563eb" })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let ledger_id = parse(&body)["ledger"]["id"].as_str().unwrap().to_string();
+
+    let (status, _, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/models",
+        Some(model_payload(
+            &base_url,
+            json!({ "apiKey": "stream-secret", "supportsTools": false }),
+        )),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let model_id = parse(&body)["model"]["id"].as_str().unwrap().to_string();
+
+    mock.push_sse_reply(
+        200,
+        sse_reply(&[
+            json!({ "choices": [{ "delta": { "reasoning_content": "先分析账本" } }] }),
+            json!({ "choices": [{ "delta": { "content": "本月支出" } }] }),
+            json!({
+                "choices": [{ "delta": { "content": " 42 元。" }, "finish_reason": "stop" }],
+                "usage": { "prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8 }
+            }),
+        ]),
+    );
+
+    let (status, headers, body) = send(
+        &app,
+        Method::POST,
+        "/api/ai/chat/stream",
+        Some(json!({
+            "modelId": model_id,
+            "ledgerId": ledger_id,
+            "messages": [{ "role": "user", "content": "本月花了多少？" }]
+        })),
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let content_type = headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap();
+    assert!(content_type.starts_with("text/event-stream"));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert!(!text.contains("stream-secret"));
+    assert!(text.contains("\"type\":\"meta\""), "{text}");
+    assert!(text.contains("\"type\":\"reasoning\""), "{text}");
+    assert!(text.contains("先分析账本"), "{text}");
+    assert!(text.contains("\"type\":\"delta\""), "{text}");
+    assert!(text.contains("本月支出"), "{text}");
+    assert!(text.contains("\"type\":\"done\""), "{text}");
+    assert!(text.contains("\"reply\":\"本月支出 42 元。\""), "{text}");
+    assert!(text.contains("\"totalTokens\":8"), "{text}");
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].auth.as_deref(), Some("Bearer stream-secret"));
+    assert_eq!(requests[0].body["stream"], true);
 }

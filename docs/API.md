@@ -123,6 +123,7 @@
 | GET | `/api/ai/prefs` | 当前用户默认模型 `{ defaultModelId }` |
 | PUT | `/api/ai/prefs` | 设置默认模型 `{ defaultModelId }`（须为模型与供应商均启用的可用模型或 `null`） |
 | POST | `/api/ai/chat` | 对话 `{ modelId, ledgerId?, messages: [{ role, content }], image?: { dataUrl }, reasoningLevel? }` → `{ reply, cards, model, reasoningLevel, usage }`（`reasoningLevel` 为本次实际使用的等级，未配置推理等级时为 `null`） |
+| POST | `/api/ai/chat/stream` | 流式对话（SSE，`text/event-stream`）；请求体同 `/api/ai/chat`，逐事件推送 `meta` / `reasoning` / `delta` / `tool_start` / `tool_done` / `card` / `done` / `error`；`done` 携带完整 `{ reply, reasoning, model, reasoningLevel, usage }` |
 
 规则：
 
@@ -131,6 +132,7 @@
 - **请求体合并顺序**：基础字段（`model` / `messages` / `temperature` / `max_tokens` / `stream` / `tools` + `tool_choice`）→ 本次推理等级的 `reasoningMapping` 补丁（顶层字段）→ `extraBody`（顶层覆盖，优先级最高）。模型未配置推理等级时不发送任何推理参数；已配置时缺省用 `defaultReasoningLevel`（兼容字段，前端模型表单不再配置，未传时按 `off` / `none` / 首个等级推断），请求的 `reasoningLevel` 不在模型配置的等级列表（动态标签）内则 400。
 - **上下文预算**：`max_input_chars = (contextWindow − maxOutputTokens).clamp(2000, 60000)`（按 1 token ≈ 1 字符保守估算）；`messages` ≤ 20 条、单条 ≤ 4000 字符、最后一条须为 `user`、总字符数不超过该预算（超出 400，path `messages`）。
 - `/api/ai/chat`：需登录；`ledgerId` 非空时须有该账本读权限（否则 404 `LEDGER_NOT_FOUND`）；模型停用 400 `AI_MODEL_DISABLED`，供应商停用 400 `AI_PROVIDER_DISABLED`；`image.dataUrl` 仅 `image/png|jpeg|jpg|webp|gif` 且解码后 ≤ 8MB，模型 `inputTypes` 须含 `image`（否则 400 `AI_VISION_UNSUPPORTED`）。
+- `/api/ai/chat/stream`：校验与权限规则同 `/api/ai/chat`；校验失败在建立 SSE 前按统一错误信封返回 JSON；建立后响应 `Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`，每条事件为 `event: <type>\ndata: <json>\n\n`。事件：`meta` `{ model, reasoningLevel }`；`reasoning` / `delta` 增量 `{ delta }`；`tool_start` / `tool_done` `{ id, name, ok? }`；`card` `{ card }`；`done` 携带完整结果；`error` `{ code, message }`。客户端断开时服务端通过 channel 关闭检测终止上游请求。
 - 工具循环：模型开启 `supportsTools` 时最多 5 轮（`tools` + `tool_choice: "auto"`，最后一轮不带 `tools` 强制回答）；工具错误以 `{ ok: false, error }` 回传模型。工具：`get_ledger_overview`、`query_bills`、`category_stats`、`member_balances`、`find_duplicates`、`suggest_bill_draft`。
 - 草稿卡片：`suggest_bill_draft` 返回的 `cards[]` 元素为 `{ type: "bill_draft", ledgerId, ledgerName, title, amount, date, categoryId, categoryName, suggestedCategoryName, payerId, payerName, bearers: [{ memberId, name, amount }], note }`；**仅生成卡片、不落库**，前端「确认记账」打开账目表单核对后走 `POST /api/ledgers/:id/bills` 保存；只读成员调用时以工具错误拒绝。
 - 错误码：`AI_PROVIDER_NOT_FOUND` / `AI_MODEL_NOT_FOUND`（404，含非 owner 修改/测试）、`AI_MODEL_DISABLED` / `AI_PROVIDER_DISABLED` / `AI_VISION_UNSUPPORTED`（400）、`AI_UPSTREAM_ERROR`（502，不含密钥）；参数校验 400；未登录 401；写操作另需 `X-CSRF-Token`。

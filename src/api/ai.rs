@@ -1,16 +1,21 @@
 //! AI 供应商与模型管理、连通性探针与账单助手 HTTP 处理器（`/api/ai/*`）。
 
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Instant;
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
+use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::Extension;
+use futures_core::Stream;
 use rusqlite::*;
 use serde_json::{json, Value};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 use super::json_response;
-use crate::ai::chat::run_ai_chat;
+use crate::ai::chat::{prepare_chat, run_ai_chat, run_ai_chat_stream};
 use crate::ai::client::*;
 use crate::ai::context::ChatReq;
 use crate::ai::models::*;
@@ -647,4 +652,56 @@ pub(crate) async fn chat(
     let req: ChatReq = parse_json(&body)?;
     let payload = run_ai_chat(&state, &user, req).await?;
     Ok(json_response(200, &payload, None))
+}
+
+struct SseStream {
+    rx: UnboundedReceiver<Value>,
+}
+
+impl Stream for SseStream {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        match this.rx.poll_recv(cx) {
+            Poll::Ready(Some(event)) => {
+                let name = event
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("message")
+                    .to_string();
+                let data = serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_string());
+                Poll::Ready(Some(Ok(Bytes::from(format!(
+                    "event: {name}\ndata: {data}\n\n"
+                )))))
+            }
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+/// AI 流式对话：校验通过后以 SSE 推送 `meta / reasoning / delta / tool_start / tool_done / card / done / error` 事件。
+pub(crate) async fn chat_stream(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let user = auth.require()?;
+    let req: ChatReq = parse_json(&body)?;
+    let prepared = prepare_chat(&state, &user, &req)?;
+    let (tx, rx) = unbounded_channel();
+    let state2 = state.clone();
+    let user2 = user.clone();
+    tokio::spawn(async move {
+        run_ai_chat_stream(&state2, &user2, prepared, tx).await;
+    });
+    let stream = SseStream { rx };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header("x-accel-buffering", "no")
+        .body(Body::from_stream(stream))
+        .map_err(|_| ApiError::internal())
 }

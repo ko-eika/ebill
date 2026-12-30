@@ -19,6 +19,10 @@ export function setCsrfToken(token: string): void {
   csrfToken = token
 }
 
+export function getCsrfToken(): string {
+  return csrfToken
+}
+
 export function clearCsrfToken(): void {
   csrfToken = ''
 }
@@ -27,6 +31,10 @@ let onUnauthorized: (() => void) | null = null
 
 export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler
+}
+
+export function notifyUnauthorized(): void {
+  onUnauthorized?.()
 }
 
 export const http = axios.create({

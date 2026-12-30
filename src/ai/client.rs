@@ -4,6 +4,7 @@
 //! LM Studio / vLLM / Ollama / 云端兼容端点共用同一套请求格式。
 //! 不启用系统代理（`no_proxy`），避免本机 / 局域网模型请求被环境变量代理拦截。
 
+use std::collections::BTreeMap;
 use std::sync::Once;
 use std::time::Duration;
 
@@ -96,25 +97,18 @@ pub fn build_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("创建 HTTP 客户端失败：{}", describe_error(&e)))
 }
 
-/// 调用 OpenAI 兼容的 `/chat/completions`，返回第一条 choice 的 message。
-///
-/// 请求体合并顺序：基础字段（model / messages / temperature / max_tokens / stream / tools）
-/// → 推理等级映射补丁 `reasoning_patch` → `extra_body` 顶层覆盖。
-/// 因此模型配置里的「推理参数映射」可按当前协议注入不同厂商的推理字段
-/// （如 `reasoning_effort`、`chat_template_kwargs.enable_thinking` 等），`extra_body` 始终拥有最高优先级。
-/// 错误信息不回显任何请求头与密钥。
-pub async fn chat_completion(
-    client: &reqwest::Client,
+fn build_body(
     cfg: &UpstreamModel,
     messages: &[Value],
     tools: Option<&Value>,
-) -> Result<Completion, String> {
+    stream: bool,
+) -> Value {
     let mut body = Map::new();
     body.insert("model".to_string(), json!(cfg.model));
     body.insert("messages".to_string(), Value::Array(messages.to_vec()));
     body.insert("temperature".to_string(), json!(cfg.temperature));
     body.insert("max_tokens".to_string(), json!(cfg.max_tokens));
-    body.insert("stream".to_string(), json!(false));
+    body.insert("stream".to_string(), json!(stream));
     if let Some(tools) = tools {
         body.insert("tools".to_string(), tools.clone());
         body.insert("tool_choice".to_string(), json!("auto"));
@@ -129,9 +123,76 @@ pub async fn chat_completion(
             body.insert(key.clone(), value.clone());
         }
     }
+    Value::Object(body)
+}
 
+/// 流式增量：正文或模型推理内容。
+#[derive(Debug, Clone)]
+pub enum StreamDelta {
+    Content(String),
+    Reasoning(String),
+}
+
+struct ToolCallAccum {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+fn parse_sse_event(event: &[u8]) -> (Option<Value>, bool) {
+    let text = String::from_utf8_lossy(event);
+    let mut data_lines: Vec<&str> = Vec::new();
+    for raw in text.split('\n') {
+        let line = raw.trim_end_matches('\r');
+        if let Some(rest) = line.strip_prefix("data:") {
+            let rest = rest.strip_prefix(' ').unwrap_or(rest);
+            if rest.trim() == "[DONE]" {
+                return (None, true);
+            }
+            data_lines.push(rest);
+        }
+    }
+    if data_lines.is_empty() {
+        return (None, false);
+    }
+    let data = data_lines.join("\n");
+    (serde_json::from_str(&data).ok(), false)
+}
+
+fn take_sse_event(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let mut found: Option<(usize, usize)> = None;
+    for (pattern, plen) in [
+        (b"\r\n\r\n".as_slice(), 4usize),
+        (b"\n\n".as_slice(), 2usize),
+    ] {
+        if let Some(pos) = buffer.windows(plen).position(|w| w == pattern) {
+            if found.map(|(p, _)| pos < p).unwrap_or(true) {
+                found = Some((pos, plen));
+            }
+        }
+    }
+    let (pos, plen) = found?;
+    let event = buffer[..pos].to_vec();
+    buffer.drain(..pos + plen);
+    Some(event)
+}
+
+/// 调用 OpenAI 兼容的 `/chat/completions`，返回第一条 choice 的 message。
+///
+/// 请求体合并顺序：基础字段（model / messages / temperature / max_tokens / stream / tools）
+/// → 推理等级映射补丁 `reasoning_patch` → `extra_body` 顶层覆盖。
+/// 因此模型配置里的「推理参数映射」可按当前协议注入不同厂商的推理字段
+/// （如 `reasoning_effort`、`chat_template_kwargs.enable_thinking` 等），`extra_body` 始终拥有最高优先级。
+/// 错误信息不回显任何请求头与密钥。
+pub async fn chat_completion(
+    client: &reqwest::Client,
+    cfg: &UpstreamModel,
+    messages: &[Value],
+    tools: Option<&Value>,
+) -> Result<Completion, String> {
+    let body = build_body(cfg, messages, tools, false);
     let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
-    let mut request = client.post(&url).json(&Value::Object(body));
+    let mut request = client.post(&url).json(&body);
     let key = cfg.api_key.trim();
     if !key.is_empty() {
         request = request.bearer_auth(key);
@@ -162,6 +223,201 @@ pub async fn chat_completion(
     Ok(Completion {
         message,
         usage: data.get("usage").cloned(),
+    })
+}
+
+/// 流式调用 OpenAI 兼容 `/chat/completions`：逐段回调正文 / 推理增量，最后返回完整 message 与 usage。
+/// 回调返回 `false` 表示客户端已断开，应立即终止读取。
+pub async fn chat_completion_stream(
+    client: &reqwest::Client,
+    cfg: &UpstreamModel,
+    messages: &[Value],
+    tools: Option<&Value>,
+    on_delta: &mut (dyn FnMut(StreamDelta) -> bool + Send),
+) -> Result<Completion, String> {
+    let body = build_body(cfg, messages, tools, true);
+    let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
+    let mut request = client.post(&url).json(&body);
+    let key = cfg.api_key.trim();
+    if !key.is_empty() {
+        request = request.bearer_auth(key);
+    }
+    let mut response = request
+        .send()
+        .await
+        .map_err(|e| format!("无法连接模型服务（{url}）：{}", describe_error(&e)))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response
+            .text()
+            .await
+            .map_err(|e| format!("读取模型服务响应失败：{}", describe_error(&e)))?;
+        let snippet: String = text.trim().chars().take(300).collect();
+        return Err(format!(
+            "模型服务返回 HTTP {}：{}",
+            status.as_u16(),
+            snippet
+        ));
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !content_type.contains("text/event-stream") {
+        // 兼容不支持 stream 的兼容服务：按普通 JSON 处理，并一次性发出增量
+        let text = response
+            .text()
+            .await
+            .map_err(|e| format!("读取模型服务响应失败：{}", describe_error(&e)))?;
+        let data: Value =
+            serde_json::from_str(&text).map_err(|_| "模型服务返回了无法解析的响应".to_string())?;
+        let message = data
+            .pointer("/choices/0/message")
+            .cloned()
+            .ok_or_else(|| "模型服务响应缺少 choices[0].message".to_string())?;
+        if let Some(reasoning) = message
+            .get("reasoning_content")
+            .or_else(|| message.get("reasoning"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if !on_delta(StreamDelta::Reasoning(reasoning.to_string())) {
+                return Err("CLIENT_CLOSED".to_string());
+            }
+        }
+        if let Some(content) = message
+            .get("content")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if !on_delta(StreamDelta::Content(content.to_string())) {
+                return Err("CLIENT_CLOSED".to_string());
+            }
+        }
+        return Ok(Completion {
+            message,
+            usage: data.get("usage").cloned(),
+        });
+    }
+
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut tool_calls: BTreeMap<usize, ToolCallAccum> = BTreeMap::new();
+    let mut usage: Option<Value> = None;
+    let mut done = false;
+    while !done {
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("读取模型流式响应失败：{}", describe_error(&e)))?
+        else {
+            break;
+        };
+        buffer.extend_from_slice(&chunk);
+        while let Some(event) = take_sse_event(&mut buffer) {
+            let (value, event_done) = parse_sse_event(&event);
+            if event_done {
+                done = true;
+                break;
+            }
+            let Some(value) = value else { continue };
+            if let Some(u) = value.get("usage") {
+                usage = Some(u.clone());
+            }
+            let Some(delta) = value.pointer("/choices/0/delta") else {
+                continue;
+            };
+            if let Some(reason) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                reasoning.push_str(reason);
+                if !on_delta(StreamDelta::Reasoning(reason.to_string())) {
+                    return Err("CLIENT_CLOSED".to_string());
+                }
+            }
+            if let Some(text) = delta
+                .get("content")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                content.push_str(text);
+                if !on_delta(StreamDelta::Content(text.to_string())) {
+                    return Err("CLIENT_CLOSED".to_string());
+                }
+            }
+            if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                for (fallback_idx, call) in calls.iter().enumerate() {
+                    let idx = call
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(fallback_idx as u64) as usize;
+                    let entry = tool_calls.entry(idx).or_insert_with(|| ToolCallAccum {
+                        id: String::new(),
+                        name: String::new(),
+                        arguments: String::new(),
+                    });
+                    if let Some(id) = call.get("id").and_then(Value::as_str) {
+                        if !id.is_empty() {
+                            entry.id = id.to_string();
+                        }
+                    }
+                    if let Some(name) = call.pointer("/function/name").and_then(Value::as_str) {
+                        entry.name.push_str(name);
+                    }
+                    if let Some(args) = call.pointer("/function/arguments").and_then(Value::as_str)
+                    {
+                        entry.arguments.push_str(args);
+                    }
+                }
+            }
+        }
+    }
+    if !done && !buffer.is_empty() {
+        let (value, _) = parse_sse_event(&buffer);
+        if let Some(value) = value {
+            if let Some(delta) = value.pointer("/choices/0/delta") {
+                if let Some(text) = delta
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    content.push_str(text);
+                    if !on_delta(StreamDelta::Content(text.to_string())) {
+                        return Err("CLIENT_CLOSED".to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut message = Map::new();
+    message.insert("role".to_string(), json!("assistant"));
+    message.insert("content".to_string(), json!(content));
+    if !reasoning.is_empty() {
+        message.insert("reasoning_content".to_string(), json!(reasoning));
+    }
+    if !tool_calls.is_empty() {
+        let calls: Vec<Value> = tool_calls
+            .into_values()
+            .map(|call| {
+                json!({
+                    "id": call.id,
+                    "type": "function",
+                    "function": { "name": call.name, "arguments": call.arguments }
+                })
+            })
+            .collect();
+        message.insert("tool_calls".to_string(), Value::Array(calls));
+    }
+    Ok(Completion {
+        message: Value::Object(message),
+        usage,
     })
 }
 

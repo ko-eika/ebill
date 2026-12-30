@@ -93,7 +93,7 @@
 - `.ebill`：`GET /api/ledgers/{id}/export`、`POST /api/ledgers/import/plan`、`POST /api/ledgers/import`（raw body，100 MB 上限，`X-Ebill-Decisions` 提交逐条决策）。
 - 附件：`POST /api/uploads`（base64 JSON，≤10 MB）、`GET /api/uploads/{id}`、账本附件库接口。
 - 健康检查：`GET /api/health`。
-- AI（v0.7.2）：`/api/ai/providers`（GET/POST）、`/api/ai/providers/:id`（PATCH/DELETE）、`/api/ai/providers/:id/models`（POST）、`/api/ai/models`（GET/POST，POST 兼容旧扁平写法）、`/api/ai/models/test`（POST）、`/api/ai/models/:id`（PATCH/DELETE）、`/api/ai/prefs`（GET/PUT）、`/api/ai/chat`（POST）；密钥只写不读、供应商与模型仅 owner 可改可删可测、可见性与共享上移到供应商；模型支持上下文窗口、最大输出、输入类型、动态推理等级标签（自定义名称、保留顺序、逐级 JSON 参数映射）；`defaultReasoningLevel` 为后端兼容字段（前端不再配置，未传时按 `off` / `none` / 首个等级推断）；详见 [API.md](./API.md)「AI 供应商、模型与账单助手」。
+- AI（v0.7.2）：`/api/ai/providers`（GET/POST）、`/api/ai/providers/:id`（PATCH/DELETE）、`/api/ai/providers/:id/models`（POST）、`/api/ai/models`（GET/POST，POST 兼容旧扁平写法）、`/api/ai/models/test`（POST）、`/api/ai/models/:id`（PATCH/DELETE）、`/api/ai/prefs`（GET/PUT）、`/api/ai/chat`（POST）、`/api/ai/chat/stream`（POST SSE 流式）；密钥只写不读、供应商与模型仅 owner 可改可删可测、可见性与共享上移到供应商；模型支持上下文窗口、最大输出、输入类型、动态推理等级标签（自定义名称、保留顺序、逐级 JSON 参数映射）；`defaultReasoningLevel` 为后端兼容字段（前端不再配置，未传时按 `off` / `none` / 首个等级推断）；详见 [API.md](./API.md)「AI 供应商、模型与账单助手」。
 - 安全基线（v0.5.0 已实现）：会话绑定 CSRF（非安全方法校验 `X-CSRF-Token`）、移除 permissive CORS、`GET /api/uploads/{id}` 按上传者/可读账本成员授权（否则 404）、登录失败限速（429 + `Retry-After`）、安全响应头与 tracing 请求日志。见 [PROGRESS.md](./PROGRESS.md)。
 
 ## 6. 安全与隐私基线
@@ -150,6 +150,13 @@
 - **兼容**：迁移 v11 合并旧模型为供应商且保留模型 ID；旧扁平 `/api/ai/models` 写入仍可用（自动建供应商、接受 `maxTokens` / `supportsVision` / `reasoning` 旧字段）；旧探针请求与旧会话请求行为保持兼容。
 - **前端**：`/ai/models` 改为供应商分组视图（新建 / 编辑 / 删除供应商、供应商下新增 / 编辑 / 删除 / 测试模型）；模型与供应商弹窗统一为 `SettingsModal` 外壳 + `ai-form` 横向行式表单（标签不超过四字、列宽 124px、图标悬浮提示、必填星号对齐；控件整行等宽与开关靠右；输入类型四等分复选卡片；推理等级动态标签；推理映射与额外参数为整宽 JSON 文本域并支持格式化；连接测试在正文独立面板展示）；新增 / 编辑模型不再配置默认推理等级；`/ai/assistant` 推理等级下拉只列模型配置的等级，切换模型自动选 `off` / `none` / 首个等级并由用户切换，对话时显式传入；模型选项显示「供应商 / 模型」。
 - **发布级别说明**：本次是对 `v0.7.0` AI 能力的延续与内部重构，旧数据自动迁移、旧接口兼容，未占用 `v0.8.0` 里程碑，按 PATCH（`v0.7.2`）发布；`v0.8.0` 起仍按下方后续功能规划执行。
+
+### AI 助手交互升级（preview 开发中）
+
+- **流式对话**：新增 `POST /api/ai/chat/stream`（SSE），按 `meta` / `reasoning` / `delta` / `tool_start` / `tool_done` / `card` / `done` / `error` 事件推送；上游支持 OpenAI 兼容 SSE 增量（正文、`reasoning_content` / `reasoning`、流式 `tool_calls`、`usage`），并兼容不支持 `stream` 的非流式上游回退。
+- **多会话历史**：前端按用户本地持久化历史会话（搜索、重命名、删除、新建切换），刷新后恢复；会话存储在 `localStorage`（`eb-ai-chat-v1:<userId>`），图片 dataURL 不落本地存储。
+- **消息交互**：Assistant 支持 Markdown（标题、列表、表格、引用、代码块复制、任务列表；先转义 HTML，杜绝原始 HTML 注入）；推理过程可折叠、工具调用分步状态、草稿卡片保持确认后才入账；消息支持复制、重新生成 / 失败重试、编辑并重新发送（发送前不破坏原会话，可取消编辑）、停止生成并保留已输出内容。
+- **输入与偏好**：支持粘贴 / 拖拽 / 按钮添加图片（视觉模型）；模型 / 账本 / 推理等级 / 历史栏开关按用户持久化（`eb-ai-prefs:<userId>`）；自动跟随滚动与回到底部按钮；窄屏历史栏改为抽屉。
 
 ### 后端模块化重构（`v0.7.1` 已发布，`fb48b17`）
 

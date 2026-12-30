@@ -196,6 +196,7 @@ pub(crate) fn api_router(state: AppState) -> Router<AppState> {
         )
         .route("/ai/prefs", get(ai::get_prefs).put(ai::update_prefs))
         .route("/ai/chat", post(ai::chat))
+        .route("/ai/chat/stream", post(ai::chat_stream))
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(state, auth::attach_user))

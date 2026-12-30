@@ -1,4 +1,4 @@
-//! 助手系统提示词：约束模型必须调用工具取数、记账必须先调用草稿工具、纯文本输出。
+//! 助手系统提示词：约束模型必须调用工具取数、记账必须先调用草稿工具、输出简洁 Markdown。
 
 use super::context::*;
 
@@ -10,10 +10,7 @@ pub(crate) fn system_prompt(ctx: &ChatContext) -> String {
     prompt.push_str("2. 用户要求记账、说「记一笔」或发送小票图片时，必须先调用 suggest_bill_draft 工具生成草稿卡片；不要用文字自己写草稿代替工具调用。工具返回成功后提醒用户核对并点击「确认记账」；草稿只有用户确认后才会保存，不要声称已经保存。\n");
     prompt
         .push_str("3. 信息不足时先询问用户（例如未说明账本、金额、成员或分摊方式），不要猜测。\n");
-    prompt.push_str("4. 回答简短，可用列表；金额单位为元。\n");
-    prompt.push_str(
-        "5. 使用纯文本回答，不要输出 Markdown 标记（如 **、#、` 等）；列举时每行以「- 」开头。\n",
-    );
+    prompt.push_str("4. 回答简洁清晰，金额单位为元；可使用 Markdown 列表、表格、代码块与少量强调，但不要输出原始 HTML。\n");
     prompt.push_str(&format!("当前日期：{}。\n", ctx.today));
     if let Some(ledger) = &ctx.ledger {
         let members = ledger
